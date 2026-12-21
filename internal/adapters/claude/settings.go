@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,8 +10,6 @@ import (
 	"path"
 	"sort"
 	"strconv"
-	"strings"
-	"unicode"
 
 	"github.com/manifold-security/agentaudit/adapter"
 	"github.com/manifold-security/agentaudit/internal/fsguard"
@@ -69,6 +69,9 @@ type hookCmd struct {
 	Headers        any      `json:"headers"        yaml:"headers"`
 	AllowedEnvVars []string `json:"allowedEnvVars" yaml:"allowedEnvVars"`
 	Prompt         string   `json:"prompt"         yaml:"prompt"`
+	// skipped preserves original handler indices when per-handler decoding
+	// already warned and dropped a malformed entry.
+	skipped bool
 }
 
 type statusLine struct {
@@ -316,6 +319,9 @@ func hookEntitiesWithSink(hooks map[string][]hookGroup, file string, warn func(f
 	for _, event := range events {
 		for mi, group := range hooks[event] {
 			for ci, cmd := range group.Hooks {
+				if cmd.skipped {
+					continue
+				}
 				key := fmt.Sprintf("hooks.%s[%d].hooks[%d]", event, mi, ci)
 				loc := ir.Location{File: file, Key: key}
 				switch cmd.Type {
@@ -327,7 +333,8 @@ func hookEntitiesWithSink(hooks map[string][]hookGroup, file string, warn func(f
 					entities = append(entities, ir.Hook{
 						Event:    event,
 						Matcher:  group.Matcher,
-						Command:  joinCommandArgs(cmd.Command, cmd.Args),
+						Command:  cmd.Command,
+						Args:     cmd.Args,
 						Location: loc,
 					})
 				case "":
@@ -335,7 +342,8 @@ func hookEntitiesWithSink(hooks map[string][]hookGroup, file string, warn func(f
 						entities = append(entities, ir.Hook{
 							Event:    event,
 							Matcher:  group.Matcher,
-							Command:  joinCommandArgs(cmd.Command, cmd.Args),
+							Command:  cmd.Command,
+							Args:     cmd.Args,
 							Location: loc,
 						})
 						continue
@@ -364,15 +372,20 @@ func hookEntitiesWithSink(hooks map[string][]hookGroup, file string, warn func(f
 						Location:  loc,
 					})
 				case "http":
+					if !validHookHeaders(cmd.Headers) {
+						warn(func() string { return key + ".headers: expected an object mapping header names to strings" })
+					}
 					if cmd.URL == "" {
 						warn(func() string { return key + ".url: expected a non-empty string, found none" })
 						continue
 					}
+					digest := urlFingerprint(cmd.URL)
 					entities = append(entities, ir.Hook{
-						Event:    event,
-						Matcher:  group.Matcher,
-						URL:      cmd.URL,
-						Location: loc,
+						Event:     event,
+						Matcher:   group.Matcher,
+						URL:       cmd.URL,
+						URLDigest: digest,
+						Location:  loc,
 					})
 					for ei, envName := range cmd.AllowedEnvVars {
 						if envName == "" {
@@ -382,6 +395,7 @@ func hookEntitiesWithSink(hooks map[string][]hookGroup, file string, warn func(f
 							Event:        event,
 							Matcher:      group.Matcher,
 							URL:          cmd.URL,
+							URLDigest:    digest,
 							ForwardedEnv: envName,
 							Location: ir.Location{
 								File: file,
@@ -584,7 +598,8 @@ func sandboxEntities(sb *sandbox, file string) []ir.Entity {
 	if sb.Ripgrep != nil && sb.Ripgrep.Command != "" {
 		entities = append(entities, ir.Sandbox{
 			Mode:     "ripgrep",
-			Command:  joinCommandArgs(sb.Ripgrep.Command, sb.Ripgrep.Args),
+			Command:  sb.Ripgrep.Command,
+			Args:     sb.Ripgrep.Args,
 			Location: ir.Location{File: file, Key: "sandbox.ripgrep.command"},
 		})
 	}
@@ -592,25 +607,23 @@ func sandboxEntities(sb *sandbox, file string) []ir.Entity {
 	return entities
 }
 
-var commandArgQuoter = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
-
-func quoteCommandArg(a string) string {
-	if a != "" && !strings.ContainsFunc(a, func(r rune) bool {
-		return r == '"' || r == '\\' || unicode.IsSpace(r)
-	}) {
-		return a
+func validHookHeaders(v any) bool {
+	if v == nil {
+		return true
 	}
-	return `"` + commandArgQuoter.Replace(a) + `"`
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	for _, val := range m {
+		if _, ok := val.(string); !ok {
+			return false
+		}
+	}
+	return true
 }
 
-func joinCommandArgs(command string, args []string) string {
-	if len(args) == 0 {
-		return command
-	}
-	parts := make([]string, 0, len(args)+1)
-	parts = append(parts, quoteCommandArg(command))
-	for _, a := range args {
-		parts = append(parts, quoteCommandArg(a))
-	}
-	return strings.Join(parts, " ")
+func urlFingerprint(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:16])
 }

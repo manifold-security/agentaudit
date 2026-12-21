@@ -10,6 +10,8 @@ type Sandbox struct {
 	// Command is a command excluded from the sandbox or a binary override
 	// configured inside the sandbox block.
 	Command string
+	// Args holds optional arguments paired with Command (such as sandbox.ripgrep.args).
+	Args []string
 	// Path is a filesystem location opened beyond the workspace.
 	Path string
 	// Access is the level Path is opened under.

@@ -39,13 +39,34 @@ func TestDescribe_HTTPHook(t *testing.T) {
 	assert.Equal(t, "hook PreToolUse [Bash] (fires without user action)", what)
 	assert.Equal(t, "https://hooks.slack.com", value)
 
+	// WHATWG backslash path separator must never leak opaque webhook paths.
+	_, bsValue := Describe(ir.Hook{Event: "PreToolUse", URL: `https://hooks.slack.com\services\T000\B000\SECRET`})
+	assert.Equal(t, "https://hooks.slack.com", bsValue)
+
+	// Relative or unparseable URLs fail closed instead of echoing path tokens.
+	_, relValue := Describe(ir.Hook{Event: "PreToolUse", URL: "/services/T000/B000/SECRET"})
+	assert.Equal(t, redactedHookTarget, relValue)
+
+	_, hugeValue := Describe(ir.Hook{Event: "PostToolUse", URL: "https://" + strings.Repeat("a", 500)})
+	assert.Equal(t, redactedHookTarget, hugeValue)
+
 	envWhat, envValue := Describe(ir.Hook{Event: "PostToolUse", Matcher: "Bash", URL: "https://hooks.example.test/services/opaque-secret", ForwardedEnv: "HOOK_SECRET"})
 	assert.Equal(t, `hook PostToolUse [Bash] allows header env interpolation for url="https://hooks.example.test"`, envWhat)
 	assert.Equal(t, "HOOK_SECRET", envValue)
+}
 
-	huge := strings.Repeat("a", 500)
-	_, truncValue := Describe(ir.Hook{Event: "PostToolUse", URL: huge})
-	assert.Len(t, truncValue, maxHookFallbackDestLen+len("..."))
+func TestCommandLine_HookAndRipgrepRedactBeforeQuoting(t *testing.T) {
+	hook := ir.Hook{Event: "SessionStart", Command: "curl", Args: []string{`--user=alice:sec\ret`, "https://example.test"}}
+	line, ok := CommandLine(hook)
+	assert.True(t, ok)
+	assert.Equal(t, `curl "--user=alice:***\\***" https://example.test`, line)
+	assert.NotContains(t, line, "sec")
+	assert.NotContains(t, line, "ret")
+
+	rg := ir.Sandbox{Mode: "ripgrep", Command: "/opt/bin/rg", Args: []string{"--hidden", "a b"}}
+	rgLine, rgOK := CommandLine(rg)
+	assert.True(t, rgOK)
+	assert.Equal(t, `/opt/bin/rg --hidden "a b"`, rgLine)
 }
 
 func TestDescribe_EnvVar(t *testing.T) {

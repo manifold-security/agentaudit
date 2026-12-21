@@ -28,6 +28,13 @@ func UnmarshalAt(data []byte, v any, path string) error {
 	return err
 }
 
+// IsKeyCase reports whether err is a key-case mismatch error returned by
+// Unmarshal or UnmarshalAt.
+func IsKeyCase(err error) bool {
+	var c *keyCase
+	return errors.As(err, &c)
+}
+
 type keyCase struct {
 	steps      []string
 	key, field string

@@ -560,7 +560,10 @@ func hooksFromDoc(doc pluginDoc) (map[string][]hookGroup, []adapter.Warning) {
 			groupPath := fmt.Sprintf("%s[%d]", eventPrefix, gi)
 			var rg rawHookGroup
 			if err := jsonconf.UnmarshalAt(rawGroup, &rg, groupPath); err != nil {
-				warnings = append(warnings, adapter.Warning{File: doc.File, Err: err})
+				if jsonconf.IsKeyCase(err) {
+					return nil, []adapter.Warning{{File: doc.File, Err: err}}
+				}
+				warnings = append(warnings, adapter.Warning{File: doc.File, Err: fmt.Errorf("%s: %w", groupPath, err)})
 				groups = append(groups, hookGroup{})
 				continue
 			}
@@ -569,7 +572,11 @@ func hooksFromDoc(doc pluginDoc) (map[string][]hookGroup, []adapter.Warning) {
 				cmdPath := fmt.Sprintf("%s.hooks[%d]", groupPath, ci)
 				var cmd hookCmd
 				if err := jsonconf.UnmarshalAt(rawCmd, &cmd, cmdPath); err != nil {
-					warnings = append(warnings, adapter.Warning{File: doc.File, Err: err})
+					if jsonconf.IsKeyCase(err) {
+						return nil, []adapter.Warning{{File: doc.File, Err: err}}
+					}
+					warnings = append(warnings, adapter.Warning{File: doc.File, Err: fmt.Errorf("%s: %w", cmdPath, err)})
+					cmds = append(cmds, hookCmd{skipped: true})
 					continue
 				}
 				cmds = append(cmds, cmd)
@@ -582,20 +589,34 @@ func hooksFromDoc(doc pluginDoc) (map[string][]hookGroup, []adapter.Warning) {
 }
 
 // expandHookEntities mutates in place, safe on a freshly allocated slice.
-// Distinct URLs are expanded once per document so an HTTP hook with many
-// allowedEnvVars entries does not reallocate the expanded URL per variable.
+// Distinct URLs are expanded and fingerprinted once per document so an HTTP
+// hook with many allowedEnvVars entries does not reallocate per variable.
 func expandHookEntities(entities []ir.Entity, v dirVars) []ir.Entity {
-	expandedURLs := map[string]string{}
+	type expandedURL struct {
+		url    string
+		digest string
+	}
+	expandedURLs := map[string]expandedURL{}
 	for i, e := range entities {
 		h := e.(ir.Hook)
 		h.Command = expandDirVars(h.Command, v)
+		if len(h.Args) > 0 {
+			args := make([]string, len(h.Args))
+			for j, a := range h.Args {
+				args[j] = expandDirVars(a, v)
+			}
+			h.Args = args
+		}
 		if h.URL != "" {
 			if cached, ok := expandedURLs[h.URL]; ok {
-				h.URL = cached
+				h.URL = cached.url
+				h.URLDigest = cached.digest
 			} else {
 				exp := expandDirVars(h.URL, v)
-				expandedURLs[h.URL] = exp
-				h.URL = exp
+				entry := expandedURL{url: exp, digest: urlFingerprint(exp)}
+				expandedURLs[h.URL] = entry
+				h.URL = entry.url
+				h.URLDigest = entry.digest
 			}
 		}
 		entities[i] = h

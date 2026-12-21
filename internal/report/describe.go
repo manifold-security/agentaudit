@@ -151,11 +151,15 @@ func previewServerValue(v ir.PreviewServer) string {
 // spells it for a single text column.
 func Args(e ir.Entity) []string {
 	switch v := e.(type) {
+	case ir.Hook:
+		return redactArgs(v.Command, v.Args)
 	case ir.MCPServer:
 		return redactArgs(v.Command, v.Args)
 	case ir.LSPServer:
 		return redactArgs(v.Command, v.Args)
 	case ir.PreviewServer:
+		return redactArgs(v.Command, v.Args)
+	case ir.Sandbox:
 		return redactArgs(v.Command, v.Args)
 	default:
 		return nil
@@ -170,6 +174,11 @@ func CommandLine(e ir.Entity) (string, bool) {
 	var command string
 	var args []string
 	switch v := e.(type) {
+	case ir.Hook:
+		if len(v.Args) == 0 {
+			return "", false
+		}
+		command, args = v.Command, v.Args
 	case ir.MCPServer:
 		if v.HeadersHelper != "" || v.ForwardedEnv != "" || v.Transport != ir.TransportStdio {
 			return "", false
@@ -178,6 +187,11 @@ func CommandLine(e ir.Entity) (string, bool) {
 	case ir.LSPServer:
 		command, args = v.Command, v.Args
 	case ir.PreviewServer:
+		command, args = v.Command, v.Args
+	case ir.Sandbox:
+		if v.Mode != "ripgrep" || len(v.Args) == 0 {
+			return "", false
+		}
 		command, args = v.Command, v.Args
 	}
 	if command == "" {
@@ -319,38 +333,59 @@ func provisionerLine(v ir.Provisioner) string {
 	return what
 }
 
-const maxHookFallbackDestLen = 256
+const (
+	maxHookHostLen     = 256
+	redactedHookTarget = "<redacted-url>"
+)
 
 // hookDestination reduces an HTTP webhook URL to scheme://host so credentials
-// carried in userinfo, opaque webhook path segments (e.g. Slack/Discord), or
-// query parameters are never disclosed in a report, and a huge URL cannot
-// multiply report size across allowedEnvVars entries. Written with pure string
-// operations so internal/report keeps its zero-net/* OS isolation guarantee.
+// carried in userinfo, opaque webhook path segments (e.g. Slack/Discord),
+// backslash-separated WHATWG paths, or query parameters are never disclosed in
+// a report. Fails closed to redactedHookTarget whenever no trustworthy
+// authority can be extracted. Written with pure string operations so
+// internal/report keeps its zero-net/* OS isolation guarantee.
 func hookDestination(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if idx := strings.Index(trimmed, "://"); idx > 0 {
-		scheme := trimmed[:idx]
-		if isURLScheme(scheme) {
-			authority := trimmed[idx+3:]
-			if end := strings.IndexAny(authority, "/?# \t\r\n"); end >= 0 {
-				authority = authority[:end]
-			}
-			if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-				authority = authority[at+1:]
-			}
-			if authority != "" {
-				dest := scheme + "://" + authority
-				if len(dest) > maxHookFallbackDestLen {
-					return dest[:maxHookFallbackDestLen] + "..."
-				}
-				return dest
-			}
+	idx := strings.Index(trimmed, "://")
+	if idx <= 0 {
+		return redactedHookTarget
+	}
+	scheme := trimmed[:idx]
+	if !isURLScheme(scheme) {
+		return redactedHookTarget
+	}
+	authority := trimmed[idx+3:]
+	if end := strings.IndexAny(authority, `/\?#`+" \t\r\n"); end >= 0 {
+		authority = authority[:end]
+	}
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		authority = authority[at+1:]
+	}
+	if authority == "" || !isValidAuthority(authority) {
+		return redactedHookTarget
+	}
+	dest := scheme + "://" + authority
+	if len(dest) > maxHookHostLen {
+		return redactedHookTarget
+	}
+	return dest
+}
+
+func isValidAuthority(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := ('a' <= c && c <= 'z') ||
+			('A' <= c && c <= 'Z') ||
+			('0' <= c && c <= '9') ||
+			c == '.' || c == '-' || c == ':' || c == '[' || c == ']'
+		if !ok {
+			return false
 		}
 	}
-	if len(trimmed) > maxHookFallbackDestLen {
-		return trimmed[:maxHookFallbackDestLen] + "..."
-	}
-	return trimmed
+	return true
 }
 
 func isURLScheme(s string) bool {

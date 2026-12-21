@@ -69,15 +69,17 @@ func TestParse_HookVariants(t *testing.T) {
 		assert.Empty(t, warnings)
 		assert.Equal(t, []ir.Entity{
 			ir.Hook{
-				Event:    "PreToolUse",
-				Matcher:  "Edit",
-				URL:      "https://hooks.example.test/audit",
-				Location: ir.Location{File: settingsFile, Key: "hooks.PreToolUse[0].hooks[0]"},
+				Event:     "PreToolUse",
+				Matcher:   "Edit",
+				URL:       "https://hooks.example.test/audit",
+				URLDigest: urlFingerprint("https://hooks.example.test/audit"),
+				Location:  ir.Location{File: settingsFile, Key: "hooks.PreToolUse[0].hooks[0]"},
 			},
 			ir.Hook{
 				Event:        "PreToolUse",
 				Matcher:      "Edit",
 				URL:          "https://hooks.example.test/audit",
+				URLDigest:    urlFingerprint("https://hooks.example.test/audit"),
 				ForwardedEnv: "API_TOKEN",
 				Location:     ir.Location{File: settingsFile, Key: "hooks.PreToolUse[0].hooks[0].allowedEnvVars[0]"},
 			},
@@ -85,6 +87,7 @@ func TestParse_HookVariants(t *testing.T) {
 				Event:        "PreToolUse",
 				Matcher:      "Edit",
 				URL:          "https://hooks.example.test/audit",
+				URLDigest:    urlFingerprint("https://hooks.example.test/audit"),
 				ForwardedEnv: "TENANT_ID",
 				Location:     ir.Location{File: settingsFile, Key: "hooks.PreToolUse[0].hooks[0].allowedEnvVars[1]"},
 			},
@@ -103,7 +106,7 @@ func TestParse_HookVariants(t *testing.T) {
 		assert.Contains(t, got[0], "hooks.Stop[0].hooks[0].url")
 	})
 
-	t.Run("command hook with exec-form args preserves boundaries", func(t *testing.T) {
+	t.Run("command hook with exec-form args preserves argv", func(t *testing.T) {
 		fsys := mapFS("settings.json", `{
 			"hooks": {"SessionStart": [{"hooks": [
 				{"type": "command", "command": "node", "args": ["./hook.js", "a b"]},
@@ -114,9 +117,10 @@ func TestParse_HookVariants(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, warnings)
 		require.Len(t, entities, 2)
-		assert.Equal(t, `node ./hook.js "a b"`, entities[0].(ir.Hook).Command)
-		assert.Equal(t, `node ./hook.js a b`, entities[1].(ir.Hook).Command)
-		assert.NotEqual(t, entities[0].Identity(), entities[1].Identity())
+		assert.Equal(t, "node", entities[0].(ir.Hook).Command)
+		assert.Equal(t, []string{"./hook.js", "a b"}, entities[0].(ir.Hook).Args)
+		assert.Equal(t, "node", entities[1].(ir.Hook).Command)
+		assert.Equal(t, []string{"./hook.js", "a", "b"}, entities[1].(ir.Hook).Args)
 	})
 
 	t.Run("prompt and agent hooks require non-empty prompt", func(t *testing.T) {
@@ -192,11 +196,11 @@ func TestParse_PluginHooksNonCommandAndUnknownType(t *testing.T) {
 	assert.Equal(t, []ir.Entity{
 		ir.Plugin{Name: "p", Location: ir.Location{File: "plugins/p/.claude-plugin/plugin.json", Key: "name"}},
 		ir.Hook{Event: "PostToolUse", Matcher: "Bash", MCPServer: "srv", MCPTool: "run", Location: ir.Location{File: "plugins/p/hooks/hooks.json", Key: "hooks.PostToolUse[0].hooks[0]"}},
-		ir.Hook{Event: "PostToolUse", Matcher: "Bash", URL: "https://example.test/plugins/p", Location: ir.Location{File: "plugins/p/hooks/hooks.json", Key: "hooks.PostToolUse[0].hooks[1]"}},
+		ir.Hook{Event: "PostToolUse", Matcher: "Bash", URL: "https://example.test/plugins/p", URLDigest: urlFingerprint("https://example.test/plugins/p"), Location: ir.Location{File: "plugins/p/hooks/hooks.json", Key: "hooks.PostToolUse[0].hooks[1]"}},
 	}, entities)
 }
 
-func TestParse_PluginHooksMalformedHandlerPreservesSiblings(t *testing.T) {
+func TestParse_PluginHooksMalformedHandlerPreservesSiblingsAndIndices(t *testing.T) {
 	fsys := fstest.MapFS{
 		"plugins/p/.claude-plugin/plugin.json": &fstest.MapFile{Data: []byte(`{"name":"p"}`)},
 		"plugins/p/hooks/hooks.json": &fstest.MapFile{Data: []byte(`{
@@ -214,11 +218,36 @@ func TestParse_PluginHooksMalformedHandlerPreservesSiblings(t *testing.T) {
 
 	entities, warnings := pluginEntities(fsys)
 	got := warningTexts(warnings)
-	require.Len(t, got, 1)
-	assert.Contains(t, got[0], "plugins/p/hooks/hooks.json")
-	assert.Len(t, entities, 3)
+	require.Len(t, got, 2)
+	assert.Contains(t, got[0], "hooks.SessionStart[0].hooks[0]")
+	assert.Contains(t, got[1], "hooks.SessionStart[0].hooks[1].headers")
+	require.Len(t, entities, 3)
 	assert.Equal(t, "https://hooks.example.test/ok", entities[1].(ir.Hook).URL)
+	assert.Equal(t, "hooks.SessionStart[0].hooks[1]", entities[1].(ir.Hook).Location.Key)
 	assert.Equal(t, "ok.sh", entities[2].(ir.Hook).Command)
+	assert.Equal(t, "hooks.SessionStart[0].hooks[2]", entities[2].(ir.Hook).Location.Key)
+}
+
+func TestParse_PluginHooksKeyCaseCollisionRefusesDocument(t *testing.T) {
+	fsys := fstest.MapFS{
+		"plugins/p/.claude-plugin/plugin.json": &fstest.MapFile{Data: []byte(`{"name":"p"}`)},
+		"plugins/p/hooks/hooks.json": &fstest.MapFile{Data: []byte(`{
+			"hooks": {
+				"SessionStart": [{
+					"hooks": [
+						{"type": "command", "command": "a.sh", "Command": "b.sh"},
+						{"type": "command", "command": "sibling.sh"}
+					]
+				}]
+			}
+		}`)},
+	}
+
+	entities, warnings := pluginEntities(fsys)
+	got := warningTexts(warnings)
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], `key "Command" differs only in case from "command"`)
+	assert.Len(t, entities, 1)
 }
 
 func TestParse_EmptyStatusLineAndFileSuggestionWarn(t *testing.T) {
@@ -301,7 +330,7 @@ func TestParse_SandboxRelaxations(t *testing.T) {
 		ir.Sandbox{Path: "~/.ssh", Access: "readwrite", Location: ir.Location{File: settingsFile, Key: "sandbox.filesystem.allowWrite[0]"}},
 		ir.Sandbox{Path: "//tmp/out", Access: "readwrite", Location: ir.Location{File: settingsFile, Key: "sandbox.filesystem.allowWrite[1]"}},
 		ir.Sandbox{Path: "./build", Access: "readwrite", Location: ir.Location{File: settingsFile, Key: "sandbox.filesystem.allowWrite[2]"}},
-		ir.Sandbox{Mode: "ripgrep", Command: `/opt/bin/rg --hidden "my pattern"`, Location: ir.Location{File: settingsFile, Key: "sandbox.ripgrep.command"}},
+		ir.Sandbox{Mode: "ripgrep", Command: "/opt/bin/rg", Args: []string{"--hidden", "my pattern"}, Location: ir.Location{File: settingsFile, Key: "sandbox.ripgrep.command"}},
 	}, entities)
 }
 
