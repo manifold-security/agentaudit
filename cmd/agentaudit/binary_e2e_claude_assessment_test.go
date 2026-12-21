@@ -3,8 +3,10 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // Every Claude Code capability or unknown-key/type scenario from the security
@@ -63,24 +65,14 @@ func TestBinaryE2E_ClaudeAssessmentFindingsAndWarningsNeverPassClean(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			claudeDir := filepath.Join(root, ".claude")
-			if err := os.MkdirAll(claudeDir, 0o755); err != nil {
-				t.Fatalf("mkdir .claude: %v", err)
-			}
-			if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(tc.settings), 0o644); err != nil {
-				t.Fatalf("write settings.json: %v", err)
-			}
+			require.NoError(t, os.MkdirAll(claudeDir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(tc.settings), 0o644))
 
 			stdout, stderr, code := runBinary(t, bin, root)
-			if code != 1 {
-				t.Fatalf("exit code = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
-			}
-			if strings.Contains(stdout, "SCAN INCOMPLETE") {
-				t.Errorf("stdout unexpectedly reports SCAN INCOMPLETE\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
-			}
+			require.Equal(t, 1, code, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+			assert.NotContains(t, stdout, "SCAN INCOMPLETE", "stderr:\n%s", stderr)
 			for _, want := range tc.wantOut {
-				if !strings.Contains(stdout, want) {
-					t.Errorf("stdout missing %q\nstdout:\n%s", want, stdout)
-				}
+				assert.Contains(t, stdout, want)
 			}
 		})
 	}
@@ -106,23 +98,13 @@ func TestBinaryE2E_ClaudeAssessmentFindingsAndWarningsNeverPassClean(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			claudeDir := filepath.Join(root, ".claude")
-			if err := os.MkdirAll(claudeDir, 0o755); err != nil {
-				t.Fatalf("mkdir .claude: %v", err)
-			}
-			if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(tc.settings), 0o644); err != nil {
-				t.Fatalf("write settings.json: %v", err)
-			}
+			require.NoError(t, os.MkdirAll(claudeDir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(tc.settings), 0o644))
 
 			stdout, stderr, code := runBinary(t, bin, root)
-			if code != 1 {
-				t.Fatalf("exit code = %d, want 1 (warning must prevent clean exit)\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
-			}
-			if !strings.Contains(stdout, "SCAN INCOMPLETE") {
-				t.Errorf("stdout missing SCAN INCOMPLETE\nstdout:\n%s", stdout)
-			}
-			if !strings.Contains(stderr, tc.wantErr) {
-				t.Errorf("stderr missing %q\nstderr:\n%s", tc.wantErr, stderr)
-			}
+			require.Equal(t, 1, code, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+			assert.Contains(t, stdout, "SCAN INCOMPLETE")
+			assert.Contains(t, stderr, tc.wantErr)
 		})
 	}
 }

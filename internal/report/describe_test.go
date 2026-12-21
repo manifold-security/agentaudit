@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/manifold-security/agentaudit/internal/ir"
 )
 
@@ -34,20 +36,12 @@ func TestDescribe_MCPToolHook(t *testing.T) {
 
 func TestDescribe_HTTPHook(t *testing.T) {
 	what, value := Describe(ir.Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://hooks.example.test/audit"})
-	if want := "hook PreToolUse [Bash] (fires without user action)"; what != want {
-		t.Errorf("Describe() what = %q, want %q", what, want)
-	}
-	if want := "https://hooks.example.test/audit"; value != want {
-		t.Errorf("Describe() value = %q, want %q", value, want)
-	}
+	assert.Equal(t, "hook PreToolUse [Bash] (fires without user action)", what)
+	assert.Equal(t, "https://hooks.example.test/audit", value)
 
 	envWhat, envValue := Describe(ir.Hook{Event: "PostToolUse", Matcher: "Bash", URL: "https://hooks.example.test/audit", ForwardedEnv: "HOOK_SECRET"})
-	if want := `hook PostToolUse [Bash] env sent to url="https://hooks.example.test/audit"`; envWhat != want {
-		t.Errorf("Describe() what = %q, want %q", envWhat, want)
-	}
-	if envValue != "HOOK_SECRET" {
-		t.Errorf("Describe() value = %q, want %q", envValue, "HOOK_SECRET")
-	}
+	assert.Equal(t, `hook PostToolUse [Bash] env sent to url="https://hooks.example.test/audit"`, envWhat)
+	assert.Equal(t, "HOOK_SECRET", envValue)
 }
 
 func TestDescribe_EnvVar(t *testing.T) {

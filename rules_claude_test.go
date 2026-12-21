@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/manifold-security/agentaudit/adapter"
 	"github.com/manifold-security/agentaudit/internal/ir"
 	"github.com/manifold-security/agentaudit/internal/ruleeng"
@@ -124,9 +126,7 @@ func TestSandboxSocketRulesAreMutuallyExclusive(t *testing.T) {
 		for _, hit := range ruleeng.Evaluate(rules, []ir.Entity{e}, "claude-code") {
 			got = append(got, hit.RuleID)
 		}
-		if !reflect.DeepEqual(got, wantByIdx[i]) {
-			t.Errorf("sandbox entity %+v fired %v, want %v", e, got, wantByIdx[i])
-		}
+		assert.Equal(t, wantByIdx[i], got, "sandbox entity %+v", e)
 	}
 }
 
@@ -151,9 +151,7 @@ func TestClaudeHookRulesAreMutuallyExclusive(t *testing.T) {
 			for _, hit := range ruleeng.Evaluate(rules, []ir.Entity{tc.entity}, "claude-code") {
 				got = append(got, hit.RuleID)
 			}
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("hook %+v fired %v, want %v", tc.entity, got, tc.want)
-			}
+			assert.Equal(t, tc.want, got, "hook %+v", tc.entity)
 		})
 	}
 }

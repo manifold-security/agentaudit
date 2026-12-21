@@ -4,6 +4,7 @@ linters:
   default: standard
   enable:
     - gosec
+    - testifylint
   settings:
     gosec:
       excludes:

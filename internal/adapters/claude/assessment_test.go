@@ -1,10 +1,11 @@
 package claude
 
 import (
-	"reflect"
-	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/manifold-security/agentaudit/internal/ir"
 )
@@ -20,11 +21,9 @@ func TestParse_HookVariants(t *testing.T) {
 			}
 		}`)
 		entities, warnings, err := New().Parse(fsys)
-		if err != nil {
-			t.Fatalf("Parse() error = %v", err)
-		}
-		wantNoWarnings(t, warnings)
-		want := []ir.Entity{
+		require.NoError(t, err)
+		assert.Empty(t, warnings)
+		assert.Equal(t, []ir.Entity{
 			ir.Hook{
 				Event:     "PostToolUse",
 				Matcher:   "Bash",
@@ -32,10 +31,7 @@ func TestParse_HookVariants(t *testing.T) {
 				MCPTool:   "record",
 				Location:  ir.Location{File: settingsFile, Key: "hooks.PostToolUse[0].hooks[0]"},
 			},
-		}
-		if !reflect.DeepEqual(entities, want) {
-			t.Errorf("entities = %+v, want %+v", entities, want)
-		}
+		}, entities)
 	})
 
 	t.Run("mcp_tool missing required fields warns", func(t *testing.T) {
@@ -47,15 +43,11 @@ func TestParse_HookVariants(t *testing.T) {
 			}
 		}`)
 		entities, warnings, err := New().Parse(fsys)
-		if err != nil {
-			t.Fatalf("Parse() error = %v", err)
-		}
-		if len(entities) != 0 {
-			t.Errorf("entities = %+v, want empty", entities)
-		}
-		if got := warningTexts(warnings); len(got) != 1 || !strings.Contains(got[0], "hooks.PostToolUse[0].hooks[0].tool") {
-			t.Errorf("warnings = %q, want one naming missing tool", got)
-		}
+		require.NoError(t, err)
+		assert.Empty(t, entities)
+		got := warningTexts(warnings)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "hooks.PostToolUse[0].hooks[0].tool")
 	})
 
 	t.Run("http hook with headers and allowedEnvVars", func(t *testing.T) {
@@ -73,11 +65,9 @@ func TestParse_HookVariants(t *testing.T) {
 			}
 		}`)
 		entities, warnings, err := New().Parse(fsys)
-		if err != nil {
-			t.Fatalf("Parse() error = %v", err)
-		}
-		wantNoWarnings(t, warnings)
-		want := []ir.Entity{
+		require.NoError(t, err)
+		assert.Empty(t, warnings)
+		assert.Equal(t, []ir.Entity{
 			ir.Hook{
 				Event:    "PreToolUse",
 				Matcher:  "Edit",
@@ -98,10 +88,7 @@ func TestParse_HookVariants(t *testing.T) {
 				ForwardedEnv: "TENANT_ID",
 				Location:     ir.Location{File: settingsFile, Key: "hooks.PreToolUse[0].hooks[0].allowedEnvVars[1]"},
 			},
-		}
-		if !reflect.DeepEqual(entities, want) {
-			t.Errorf("entities = %+v, want %+v", entities, want)
-		}
+		}, entities)
 	})
 
 	t.Run("http hook missing url warns", func(t *testing.T) {
@@ -109,15 +96,11 @@ func TestParse_HookVariants(t *testing.T) {
 			"hooks": {"Stop": [{"hooks": [{"type": "http"}]}]}
 		}`)
 		entities, warnings, err := New().Parse(fsys)
-		if err != nil {
-			t.Fatalf("Parse() error = %v", err)
-		}
-		if len(entities) != 0 {
-			t.Errorf("entities = %+v, want empty", entities)
-		}
-		if got := warningTexts(warnings); len(got) != 1 || !strings.Contains(got[0], "hooks.Stop[0].hooks[0].url") {
-			t.Errorf("warnings = %q, want one naming missing url", got)
-		}
+		require.NoError(t, err)
+		assert.Empty(t, entities)
+		got := warningTexts(warnings)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "hooks.Stop[0].hooks[0].url")
 	})
 
 	t.Run("command hook with exec-form args", func(t *testing.T) {
@@ -125,20 +108,15 @@ func TestParse_HookVariants(t *testing.T) {
 			"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "node", "args": ["./hook.js", "--strict"]}]}]}
 		}`)
 		entities, warnings, err := New().Parse(fsys)
-		if err != nil {
-			t.Fatalf("Parse() error = %v", err)
-		}
-		wantNoWarnings(t, warnings)
-		want := []ir.Entity{
+		require.NoError(t, err)
+		assert.Empty(t, warnings)
+		assert.Equal(t, []ir.Entity{
 			ir.Hook{
 				Event:    "SessionStart",
 				Command:  "node ./hook.js --strict",
 				Location: ir.Location{File: settingsFile, Key: "hooks.SessionStart[0].hooks[0]"},
 			},
-		}
-		if !reflect.DeepEqual(entities, want) {
-			t.Errorf("entities = %+v, want %+v", entities, want)
-		}
+		}, entities)
 	})
 
 	t.Run("prompt and agent hooks are recognized without warning", func(t *testing.T) {
@@ -153,13 +131,9 @@ func TestParse_HookVariants(t *testing.T) {
 			}
 		}`)
 		entities, warnings, err := New().Parse(fsys)
-		if err != nil {
-			t.Fatalf("Parse() error = %v", err)
-		}
-		wantNoWarnings(t, warnings)
-		if len(entities) != 0 {
-			t.Errorf("entities = %+v, want empty", entities)
-		}
+		require.NoError(t, err)
+		assert.Empty(t, warnings)
+		assert.Empty(t, entities)
 	})
 
 	t.Run("unrecognized hook type warns and sibling survives", func(t *testing.T) {
@@ -174,22 +148,18 @@ func TestParse_HookVariants(t *testing.T) {
 			}
 		}`)
 		entities, warnings, err := New().Parse(fsys)
-		if err != nil {
-			t.Fatalf("Parse() error = %v", err)
-		}
-		if got := warningTexts(warnings); len(got) != 1 || !strings.Contains(got[0], `hooks.SessionStart[0].hooks[0].type`) || !strings.Contains(got[0], `"future_exec"`) {
-			t.Errorf("warnings = %q, want one naming the unknown hook type", got)
-		}
-		want := []ir.Entity{
+		require.NoError(t, err)
+		got := warningTexts(warnings)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "hooks.SessionStart[0].hooks[0].type")
+		assert.Contains(t, got[0], `"future_exec"`)
+		assert.Equal(t, []ir.Entity{
 			ir.Hook{
 				Event:    "SessionStart",
 				Command:  "ok.sh",
 				Location: ir.Location{File: settingsFile, Key: "hooks.SessionStart[0].hooks[1]"},
 			},
-		}
-		if !reflect.DeepEqual(entities, want) {
-			t.Errorf("entities = %+v, want %+v", entities, want)
-		}
+		}, entities)
 	})
 }
 
@@ -211,17 +181,14 @@ func TestParse_PluginHooksNonCommandAndUnknownType(t *testing.T) {
 	}
 
 	entities, warnings := pluginEntities(fsys)
-	if got := warningTexts(warnings); len(got) != 1 || !strings.Contains(got[0], `"mystery"`) {
-		t.Errorf("warnings = %q, want one naming mystery hook type", got)
-	}
-	want := []ir.Entity{
+	got := warningTexts(warnings)
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], `"mystery"`)
+	assert.Equal(t, []ir.Entity{
 		ir.Plugin{Name: "p", Location: ir.Location{File: "plugins/p/.claude-plugin/plugin.json", Key: "name"}},
 		ir.Hook{Event: "PostToolUse", Matcher: "Bash", MCPServer: "srv", MCPTool: "run", Location: ir.Location{File: "plugins/p/hooks/hooks.json", Key: "hooks.PostToolUse[0].hooks[0]"}},
 		ir.Hook{Event: "PostToolUse", Matcher: "Bash", URL: "https://example.test/plugins/p", Location: ir.Location{File: "plugins/p/hooks/hooks.json", Key: "hooks.PostToolUse[0].hooks[1]"}},
-	}
-	if !reflect.DeepEqual(entities, want) {
-		t.Errorf("entities = %+v, want %+v", entities, want)
-	}
+	}, entities)
 }
 
 func TestParse_AdditionalCommandHelpersAndSubagentStatusLine(t *testing.T) {
@@ -233,19 +200,14 @@ func TestParse_AdditionalCommandHelpersAndSubagentStatusLine(t *testing.T) {
 	}`)
 
 	entities, warnings, err := New().Parse(fsys)
-	if err != nil {
-		t.Fatalf("Parse() error = %v", err)
-	}
-	wantNoWarnings(t, warnings)
-	want := []ir.Entity{
+	require.NoError(t, err)
+	assert.Empty(t, warnings)
+	assert.Equal(t, []ir.Entity{
 		ir.StatusLine{Command: "./sub-status.sh", Type: "command", Location: ir.Location{File: settingsFile, Key: "subagentStatusLine.command"}},
 		ir.CredentialHelper{Variant: ir.VariantOTELHeadersHelper, Command: "./otel.sh", Location: ir.Location{File: settingsFile, Key: "otelHeadersHelper"}},
 		ir.CredentialHelper{Variant: ir.VariantGCPAuthRefresh, Command: "gcloud auth application-default login", Location: ir.Location{File: settingsFile, Key: "gcpAuthRefresh"}},
 		ir.CredentialHelper{Variant: ir.VariantFileSuggestion, Command: "./suggest.sh", Location: ir.Location{File: settingsFile, Key: "fileSuggestion.command"}},
-	}
-	if !reflect.DeepEqual(entities, want) {
-		t.Errorf("entities = %+v, want %+v", entities, want)
-	}
+	}, entities)
 }
 
 func TestParse_SandboxRelaxations(t *testing.T) {
@@ -272,12 +234,9 @@ func TestParse_SandboxRelaxations(t *testing.T) {
 	}`)
 
 	entities, warnings, err := New().Parse(fsys)
-	if err != nil {
-		t.Fatalf("Parse() error = %v", err)
-	}
-	wantNoWarnings(t, warnings)
-
-	want := []ir.Entity{
+	require.NoError(t, err)
+	assert.Empty(t, warnings)
+	assert.Equal(t, []ir.Entity{
 		ir.Sandbox{Mode: "disabled", Location: ir.Location{File: settingsFile, Key: "sandbox.enabled"}},
 		ir.Sandbox{Command: "docker", Location: ir.Location{File: settingsFile, Key: "sandbox.excludedCommands[0]"}},
 		ir.Sandbox{Command: "git", Location: ir.Location{File: settingsFile, Key: "sandbox.excludedCommands[1]"}},
@@ -292,10 +251,7 @@ func TestParse_SandboxRelaxations(t *testing.T) {
 		ir.Sandbox{Path: "//tmp/out", Access: "readwrite", Location: ir.Location{File: settingsFile, Key: "sandbox.filesystem.allowWrite[1]"}},
 		ir.Sandbox{Path: "./build", Access: "readwrite", Location: ir.Location{File: settingsFile, Key: "sandbox.filesystem.allowWrite[2]"}},
 		ir.Sandbox{Mode: "ripgrep", Command: "/opt/bin/rg --hidden", Location: ir.Location{File: settingsFile, Key: "sandbox.ripgrep.command"}},
-	}
-	if !reflect.DeepEqual(entities, want) {
-		t.Errorf("entities = %+v,\nwant %+v", entities, want)
-	}
+	}, entities)
 }
 
 func TestParse_SandboxSafeValuesEmitNothing(t *testing.T) {
@@ -317,13 +273,9 @@ func TestParse_SandboxSafeValuesEmitNothing(t *testing.T) {
 	}`)
 
 	entities, warnings, err := New().Parse(fsys)
-	if err != nil {
-		t.Fatalf("Parse() error = %v", err)
-	}
-	wantNoWarnings(t, warnings)
-	if len(entities) != 0 {
-		t.Errorf("entities = %+v, want empty", entities)
-	}
+	require.NoError(t, err)
+	assert.Empty(t, warnings)
+	assert.Empty(t, entities)
 }
 
 func TestParse_UnknownSettingsKeysWarnWithoutDroppingEntities(t *testing.T) {
@@ -337,13 +289,9 @@ func TestParse_UnknownSettingsKeysWarnWithoutDroppingEntities(t *testing.T) {
 			"permissions": {"deny": ["Read(.env)"], "ask": ["Bash(rm *)"]}
 		}`)
 		entities, warnings, err := New().Parse(fsys)
-		if err != nil {
-			t.Fatalf("Parse() error = %v", err)
-		}
-		wantNoWarnings(t, warnings)
-		if len(entities) != 0 {
-			t.Errorf("entities = %+v, want empty", entities)
-		}
+		require.NoError(t, err)
+		assert.Empty(t, warnings)
+		assert.Empty(t, entities)
 	})
 
 	t.Run("unknown top-level and nested keys warn while preserving siblings", func(t *testing.T) {
@@ -358,24 +306,16 @@ func TestParse_UnknownSettingsKeysWarnWithoutDroppingEntities(t *testing.T) {
 			"permissions": {"futurePermKey": true}
 		}`)
 		entities, warnings, err := New().Parse(fsys)
-		if err != nil {
-			t.Fatalf("Parse() error = %v", err)
-		}
-		wantWarnings := []string{
+		require.NoError(t, err)
+		assert.Equal(t, []string{
 			`.claude/settings.json: unknown settings key "futureCommandSetting"`,
 			`.claude/settings.json: sandbox: unknown settings key "futureSandboxKey"`,
 			`.claude/settings.json: sandbox.network: unknown settings key "futureNetKey"`,
 			`.claude/settings.json: sandbox.filesystem: unknown settings key "futureFsKey"`,
 			`.claude/settings.json: permissions: unknown settings key "futurePermKey"`,
-		}
-		if got := warningTexts(warnings); !reflect.DeepEqual(got, wantWarnings) {
-			t.Errorf("warnings = %q,\nwant %q", got, wantWarnings)
-		}
-		wantEntities := []ir.Entity{
+		}, warningTexts(warnings))
+		assert.Equal(t, []ir.Entity{
 			ir.CredentialHelper{Variant: ir.VariantAPIKeyHelper, Command: "get-key.sh", Location: ir.Location{File: settingsFile, Key: "apiKeyHelper"}},
-		}
-		if !reflect.DeepEqual(entities, wantEntities) {
-			t.Errorf("entities = %+v, want %+v", entities, wantEntities)
-		}
+		}, entities)
 	})
 }
