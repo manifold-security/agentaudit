@@ -516,9 +516,16 @@ type hooksWrapperProbe struct {
 	Hooks json.RawMessage `json:"hooks"`
 }
 
+type rawHookGroup struct {
+	Matcher string            `json:"matcher"`
+	Hooks   []json.RawMessage `json:"hooks"`
+}
+
 // hooksFromDoc accepts both a {"hooks": {...}} wrapper and a bare
 // <Event> -> []hookGroup map, because the docs never state the manifest's
-// inline shape; a top-level "hooks" key selects the wrapper.
+// inline shape; a top-level "hooks" key selects the wrapper. Handlers decode
+// individually so one malformed handler warns without discarding valid
+// siblings, while key-case collisions still refuse the document cleanly.
 func hooksFromDoc(doc pluginDoc) (map[string][]hookGroup, []adapter.Warning) {
 	var probe hooksWrapperProbe
 	if err := jsonconf.Unmarshal(doc.Data, &probe); err != nil {
@@ -530,19 +537,67 @@ func hooksFromDoc(doc pluginDoc) (map[string][]hookGroup, []adapter.Warning) {
 		raw, at = probe.Hooks, hooksWrapperKey
 	}
 
-	var hooks map[string][]hookGroup
-	if err := jsonconf.UnmarshalAt(raw, &hooks, at); err != nil {
+	var rawMap map[string][]json.RawMessage
+	if err := jsonconf.UnmarshalAt(raw, &rawMap, at); err != nil {
 		return nil, []adapter.Warning{{File: doc.File, Err: err}}
 	}
-	return hooks, nil
+
+	events := make([]string, 0, len(rawMap))
+	for event := range rawMap {
+		events = append(events, event)
+	}
+	sort.Strings(events)
+
+	var warnings []adapter.Warning
+	hooks := make(map[string][]hookGroup, len(rawMap))
+	for _, event := range events {
+		eventPrefix := event
+		if at != "" {
+			eventPrefix = at + "." + event
+		}
+		groups := make([]hookGroup, 0, len(rawMap[event]))
+		for gi, rawGroup := range rawMap[event] {
+			groupPath := fmt.Sprintf("%s[%d]", eventPrefix, gi)
+			var rg rawHookGroup
+			if err := jsonconf.UnmarshalAt(rawGroup, &rg, groupPath); err != nil {
+				warnings = append(warnings, adapter.Warning{File: doc.File, Err: err})
+				groups = append(groups, hookGroup{})
+				continue
+			}
+			cmds := make([]hookCmd, 0, len(rg.Hooks))
+			for ci, rawCmd := range rg.Hooks {
+				cmdPath := fmt.Sprintf("%s.hooks[%d]", groupPath, ci)
+				var cmd hookCmd
+				if err := jsonconf.UnmarshalAt(rawCmd, &cmd, cmdPath); err != nil {
+					warnings = append(warnings, adapter.Warning{File: doc.File, Err: err})
+					continue
+				}
+				cmds = append(cmds, cmd)
+			}
+			groups = append(groups, hookGroup{Matcher: rg.Matcher, Hooks: cmds})
+		}
+		hooks[event] = groups
+	}
+	return hooks, warnings
 }
 
 // expandHookEntities mutates in place, safe on a freshly allocated slice.
+// Distinct URLs are expanded once per document so an HTTP hook with many
+// allowedEnvVars entries does not reallocate the expanded URL per variable.
 func expandHookEntities(entities []ir.Entity, v dirVars) []ir.Entity {
+	expandedURLs := map[string]string{}
 	for i, e := range entities {
 		h := e.(ir.Hook)
 		h.Command = expandDirVars(h.Command, v)
-		h.URL = expandDirVars(h.URL, v)
+		if h.URL != "" {
+			if cached, ok := expandedURLs[h.URL]; ok {
+				h.URL = cached
+			} else {
+				exp := expandDirVars(h.URL, v)
+				expandedURLs[h.URL] = exp
+				h.URL = exp
+			}
+		}
 		entities[i] = h
 	}
 	return entities

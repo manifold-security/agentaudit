@@ -20,5 +20,11 @@ type Hook struct {
 func (Hook) Kind() string { return KindHook }
 
 func (h Hook) Identity() string {
+	if h.URL != "" {
+		if h.ForwardedEnv != "" {
+			return identity(KindHook, h.Event, h.Matcher, "http-env", h.URL, h.ForwardedEnv)
+		}
+		return identity(KindHook, h.Event, h.Matcher, "http", h.URL)
+	}
 	return identity(KindHook, h.Event, h.Matcher, h.Command)
 }

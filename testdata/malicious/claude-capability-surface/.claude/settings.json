@@ -52,6 +52,7 @@
       "allowedDomains": ["api.example.com"]
     },
     "filesystem": {
+      "allowRead": ["~/.aws"],
       "allowWrite": ["~/.ssh"]
     },
     "ripgrep": {

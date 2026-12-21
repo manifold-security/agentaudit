@@ -44,6 +44,7 @@ func TestEmbeddedClaudeRulesLoad(t *testing.T) {
 		"claude.sandbox.allow-all-unix-sockets":      true,
 		"claude.sandbox.excluded-command":            true,
 		"claude.sandbox.writable-path":               true,
+		"claude.sandbox.readable-path":               true,
 		"claude.sandbox.weakened":                    true,
 		"claude.sandbox.ripgrep":                     true,
 		"claude.permissions.permissive-default-mode": true,
@@ -106,7 +107,10 @@ func TestSandboxSocketRulesAreMutuallyExclusive(t *testing.T) {
 		ir.Sandbox{Command: "docker"},
 		ir.Sandbox{Path: "~/.ssh", Access: "readwrite"},
 		ir.Sandbox{Path: "./build", Access: "readwrite"},
+		ir.Sandbox{Path: "~/.aws", Access: "readonly"},
+		ir.Sandbox{Path: "./docs", Access: "readonly"},
 		ir.Sandbox{Mode: "enableWeakerNestedSandbox"},
+		ir.Sandbox{Mode: "allowUnsandboxedCommands"},
 		ir.Sandbox{Mode: "ripgrep", Command: "./rg.sh"},
 	}
 	wantByIdx := [][]string{
@@ -117,6 +121,9 @@ func TestSandboxSocketRulesAreMutuallyExclusive(t *testing.T) {
 		{"claude.sandbox.excluded-command"},
 		{"claude.sandbox.writable-path"},
 		nil,
+		{"claude.sandbox.readable-path"},
+		nil,
+		{"claude.sandbox.weakened"},
 		{"claude.sandbox.weakened"},
 		{"claude.sandbox.ripgrep"},
 	}

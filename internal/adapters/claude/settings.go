@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/manifold-security/agentaudit/adapter"
 	"github.com/manifold-security/agentaudit/internal/fsguard"
@@ -59,15 +60,15 @@ type hookGroup struct {
 }
 
 type hookCmd struct {
-	Type           string            `json:"type"           yaml:"type"`
-	Command        string            `json:"command"        yaml:"command"`
-	Args           []string          `json:"args"           yaml:"args"`
-	Server         string            `json:"server"         yaml:"server"`
-	Tool           string            `json:"tool"           yaml:"tool"`
-	URL            string            `json:"url"            yaml:"url"`
-	Headers        map[string]string `json:"headers"        yaml:"headers"`
-	AllowedEnvVars []string          `json:"allowedEnvVars" yaml:"allowedEnvVars"`
-	Prompt         string            `json:"prompt"         yaml:"prompt"`
+	Type           string   `json:"type"           yaml:"type"`
+	Command        string   `json:"command"        yaml:"command"`
+	Args           []string `json:"args"           yaml:"args"`
+	Server         string   `json:"server"         yaml:"server"`
+	Tool           string   `json:"tool"           yaml:"tool"`
+	URL            string   `json:"url"            yaml:"url"`
+	Headers        any      `json:"headers"        yaml:"headers"`
+	AllowedEnvVars []string `json:"allowedEnvVars" yaml:"allowedEnvVars"`
+	Prompt         string   `json:"prompt"         yaml:"prompt"`
 }
 
 type statusLine struct {
@@ -80,6 +81,7 @@ type statusLine struct {
 type sandbox struct {
 	Enabled                      *bool              `json:"enabled"`
 	ExcludedCommands             []string           `json:"excludedCommands"`
+	AllowUnsandboxedCommands     *bool              `json:"allowUnsandboxedCommands"`
 	EnableWeakerNestedSandbox    *bool              `json:"enableWeakerNestedSandbox"`
 	EnableWeakerNetworkIsolation *bool              `json:"enableWeakerNetworkIsolation"`
 	AllowNestedUserNamespaces    *bool              `json:"allowNestedUserNamespaces"`
@@ -96,6 +98,7 @@ type sandboxNetwork struct {
 }
 
 type sandboxFilesystem struct {
+	AllowRead  []string `json:"allowRead"`
 	AllowWrite []string `json:"allowWrite"`
 }
 
@@ -197,6 +200,11 @@ func entitiesFromSettings(s settings, file string) ([]ir.Entity, []adapter.Warni
 				File: file,
 				Err:  fmt.Errorf("statusLine.type: expected \"command\", found %q", s.StatusLine.Type),
 			})
+		} else if s.StatusLine.Command == "" {
+			warnings = append(warnings, adapter.Warning{
+				File: file,
+				Err:  errors.New("statusLine.command: expected a non-empty string, found none"),
+			})
 		} else {
 			entities = append(entities, ir.StatusLine{
 				Command:  s.StatusLine.Command,
@@ -211,6 +219,11 @@ func entitiesFromSettings(s settings, file string) ([]ir.Entity, []adapter.Warni
 			warnings = append(warnings, adapter.Warning{
 				File: file,
 				Err:  fmt.Errorf("subagentStatusLine.type: expected \"command\", found %q", s.SubagentStatusLine.Type),
+			})
+		} else if s.SubagentStatusLine.Command == "" {
+			warnings = append(warnings, adapter.Warning{
+				File: file,
+				Err:  errors.New("subagentStatusLine.command: expected a non-empty string, found none"),
 			})
 		} else {
 			entities = append(entities, ir.StatusLine{
@@ -273,6 +286,26 @@ func mcpApprovalEntities(s settings, file string) []ir.Entity {
 // hook types or incomplete handler declarations produce warnings so a hook
 // never passes silently as clean.
 func hookEntities(hooks map[string][]hookGroup, file string) ([]ir.Entity, []adapter.Warning) {
+	var warnings []adapter.Warning
+	entities := hookEntitiesWithSink(hooks, file, func(format func() string) {
+		warnings = append(warnings, adapter.Warning{File: file, Err: errors.New(format())})
+	})
+	return entities, warnings
+}
+
+// hookEntitiesToFaults is hookEntities for YAML frontmatter, checking
+// faults.full() before formatting each diagnostic so aliased long strings
+// cannot bypass keyFaults' text budget.
+func hookEntitiesToFaults(hooks map[string][]hookGroup, file string, faults *keyFaults) []ir.Entity {
+	return hookEntitiesWithSink(hooks, file, func(format func() string) {
+		faults.count++
+		if !faults.full() {
+			faults.write(format())
+		}
+	})
+}
+
+func hookEntitiesWithSink(hooks map[string][]hookGroup, file string, warn func(format func() string)) []ir.Entity {
 	events := make([]string, 0, len(hooks))
 	for event := range hooks {
 		events = append(events, event)
@@ -280,7 +313,6 @@ func hookEntities(hooks map[string][]hookGroup, file string) ([]ir.Entity, []ada
 	sort.Strings(events)
 
 	var entities []ir.Entity
-	var warnings []adapter.Warning
 	for _, event := range events {
 		for mi, group := range hooks[event] {
 			for ci, cmd := range group.Hooks {
@@ -289,10 +321,7 @@ func hookEntities(hooks map[string][]hookGroup, file string) ([]ir.Entity, []ada
 				switch cmd.Type {
 				case "command":
 					if cmd.Command == "" {
-						warnings = append(warnings, adapter.Warning{
-							File: file,
-							Err:  errors.New(key + ": expected a command string, found none"),
-						})
+						warn(func() string { return key + ": expected a command string, found none" })
 						continue
 					}
 					entities = append(entities, ir.Hook{
@@ -311,24 +340,17 @@ func hookEntities(hooks map[string][]hookGroup, file string) ([]ir.Entity, []ada
 						})
 						continue
 					}
-					warnings = append(warnings, adapter.Warning{
-						File: file,
-						Err:  errors.New(key + ".type: expected one of command, mcp_tool, http, prompt or agent, found none"),
+					warn(func() string {
+						return key + ".type: expected one of command, mcp_tool, http, prompt or agent, found none"
 					})
 				case "mcp_tool":
 					var missing bool
 					if cmd.Server == "" {
-						warnings = append(warnings, adapter.Warning{
-							File: file,
-							Err:  errors.New(key + ".server: expected a non-empty string, found none"),
-						})
+						warn(func() string { return key + ".server: expected a non-empty string, found none" })
 						missing = true
 					}
 					if cmd.Tool == "" {
-						warnings = append(warnings, adapter.Warning{
-							File: file,
-							Err:  errors.New(key + ".tool: expected a non-empty string, found none"),
-						})
+						warn(func() string { return key + ".tool: expected a non-empty string, found none" })
 						missing = true
 					}
 					if missing {
@@ -343,10 +365,7 @@ func hookEntities(hooks map[string][]hookGroup, file string) ([]ir.Entity, []ada
 					})
 				case "http":
 					if cmd.URL == "" {
-						warnings = append(warnings, adapter.Warning{
-							File: file,
-							Err:  errors.New(key + ".url: expected a non-empty string, found none"),
-						})
+						warn(func() string { return key + ".url: expected a non-empty string, found none" })
 						continue
 					}
 					entities = append(entities, ir.Hook{
@@ -371,18 +390,19 @@ func hookEntities(hooks map[string][]hookGroup, file string) ([]ir.Entity, []ada
 						})
 					}
 				case "prompt", "agent":
-					// Recognized Claude Code hook types that evaluate an LLM
-					// prompt rather than running a local command or webhook.
+					if cmd.Prompt == "" {
+						warn(func() string { return key + ".prompt: expected a non-empty string, found none" })
+					}
 				default:
-					warnings = append(warnings, adapter.Warning{
-						File: file,
-						Err:  fmt.Errorf("%s.type: expected one of command, mcp_tool, http, prompt or agent, found %q", key, cmd.Type),
+					hookType := cmd.Type
+					warn(func() string {
+						return fmt.Sprintf("%s.type: expected one of command, mcp_tool, http, prompt or agent, found %q", key, hookType)
 					})
 				}
 			}
 		}
 	}
-	return entities, warnings
+	return entities
 }
 
 func credentialHelperEntities(s settings, file string) ([]ir.Entity, []adapter.Warning) {
@@ -430,6 +450,11 @@ func credentialHelperEntities(s settings, file string) ([]ir.Entity, []adapter.W
 				File: file,
 				Err:  fmt.Errorf("fileSuggestion.type: expected \"command\", found %q", s.FileSuggestion.Type),
 			})
+		} else if s.FileSuggestion.Command == "" {
+			warnings = append(warnings, adapter.Warning{
+				File: file,
+				Err:  errors.New("fileSuggestion.command: expected a non-empty string, found none"),
+			})
 		} else {
 			entities = append(entities, ir.CredentialHelper{
 				Variant:  ir.VariantFileSuggestion,
@@ -476,6 +501,12 @@ func sandboxEntities(sb *sandbox, file string) []ir.Entity {
 		entities = append(entities, ir.Sandbox{
 			Command:  cmd,
 			Location: ir.Location{File: file, Key: fmt.Sprintf("sandbox.excludedCommands[%d]", i)},
+		})
+	}
+	if sb.AllowUnsandboxedCommands != nil && *sb.AllowUnsandboxedCommands {
+		entities = append(entities, ir.Sandbox{
+			Mode:     "allowUnsandboxedCommands",
+			Location: ir.Location{File: file, Key: "sandbox.allowUnsandboxedCommands"},
 		})
 	}
 	if sb.EnableWeakerNestedSandbox != nil && *sb.EnableWeakerNestedSandbox {
@@ -528,6 +559,16 @@ func sandboxEntities(sb *sandbox, file string) []ir.Entity {
 	}
 
 	if sb.Filesystem != nil {
+		for i, p := range sb.Filesystem.AllowRead {
+			if p == "" {
+				continue
+			}
+			entities = append(entities, ir.Sandbox{
+				Path:     p,
+				Access:   "readonly",
+				Location: ir.Location{File: file, Key: fmt.Sprintf("sandbox.filesystem.allowRead[%d]", i)},
+			})
+		}
 		for i, p := range sb.Filesystem.AllowWrite {
 			if p == "" {
 				continue
@@ -551,12 +592,25 @@ func sandboxEntities(sb *sandbox, file string) []ir.Entity {
 	return entities
 }
 
+var commandArgQuoter = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
+func quoteCommandArg(a string) string {
+	if a != "" && !strings.ContainsFunc(a, func(r rune) bool {
+		return r == '"' || r == '\\' || unicode.IsSpace(r)
+	}) {
+		return a
+	}
+	return `"` + commandArgQuoter.Replace(a) + `"`
+}
+
 func joinCommandArgs(command string, args []string) string {
 	if len(args) == 0 {
 		return command
 	}
 	parts := make([]string, 0, len(args)+1)
-	parts = append(parts, command)
-	parts = append(parts, args...)
+	parts = append(parts, quoteCommandArg(command))
+	for _, a := range args {
+		parts = append(parts, quoteCommandArg(a))
+	}
 	return strings.Join(parts, " ")
 }

@@ -28,13 +28,13 @@ func describe(e ir.Entity) (what, value string) {
 	switch v := e.(type) {
 	case ir.Hook:
 		if v.ForwardedEnv != "" {
-			return fmt.Sprintf("%s env sent to url=%q", hookLine(v), v.URL), v.ForwardedEnv
+			return fmt.Sprintf("%s allows header env interpolation for url=%q", hookLine(v), hookDestination(v.URL)), v.ForwardedEnv
 		}
 		if v.MCPTool != "" {
 			return hookLine(v), fmt.Sprintf("mcp_tool server=%q tool=%q", v.MCPServer, v.MCPTool)
 		}
 		if v.URL != "" {
-			return hookLine(v), v.URL
+			return hookLine(v), hookDestination(v.URL)
 		}
 		return hookLine(v), v.Command
 	case ir.MCPServer:
@@ -317,6 +317,55 @@ func provisionerLine(v ir.Provisioner) string {
 		what += " [" + v.Name + "]"
 	}
 	return what
+}
+
+const maxHookFallbackDestLen = 256
+
+// hookDestination reduces an HTTP webhook URL to scheme://host so credentials
+// carried in userinfo, opaque webhook path segments (e.g. Slack/Discord), or
+// query parameters are never disclosed in a report, and a huge URL cannot
+// multiply report size across allowedEnvVars entries. Written with pure string
+// operations so internal/report keeps its zero-net/* OS isolation guarantee.
+func hookDestination(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if idx := strings.Index(trimmed, "://"); idx > 0 {
+		scheme := trimmed[:idx]
+		if isURLScheme(scheme) {
+			authority := trimmed[idx+3:]
+			if end := strings.IndexAny(authority, "/?# \t\r\n"); end >= 0 {
+				authority = authority[:end]
+			}
+			if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+				authority = authority[at+1:]
+			}
+			if authority != "" {
+				dest := scheme + "://" + authority
+				if len(dest) > maxHookFallbackDestLen {
+					return dest[:maxHookFallbackDestLen] + "..."
+				}
+				return dest
+			}
+		}
+	}
+	if len(trimmed) > maxHookFallbackDestLen {
+		return trimmed[:maxHookFallbackDestLen] + "..."
+	}
+	return trimmed
+}
+
+func isURLScheme(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		letter := ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+		digit := '0' <= c && c <= '9'
+		if i == 0 && !letter {
+			return false
+		}
+		if !letter && !digit && c != '+' && c != '-' && c != '.' {
+			return false
+		}
+	}
+	return len(s) > 0
 }
 
 func hookLine(h ir.Hook) string {

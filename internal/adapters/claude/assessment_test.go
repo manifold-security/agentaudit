@@ -103,37 +103,42 @@ func TestParse_HookVariants(t *testing.T) {
 		assert.Contains(t, got[0], "hooks.Stop[0].hooks[0].url")
 	})
 
-	t.Run("command hook with exec-form args", func(t *testing.T) {
+	t.Run("command hook with exec-form args preserves boundaries", func(t *testing.T) {
 		fsys := mapFS("settings.json", `{
-			"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "node", "args": ["./hook.js", "--strict"]}]}]}
+			"hooks": {"SessionStart": [{"hooks": [
+				{"type": "command", "command": "node", "args": ["./hook.js", "a b"]},
+				{"type": "command", "command": "node", "args": ["./hook.js", "a", "b"]}
+			]}]}
 		}`)
 		entities, warnings, err := New().Parse(fsys)
 		require.NoError(t, err)
 		assert.Empty(t, warnings)
-		assert.Equal(t, []ir.Entity{
-			ir.Hook{
-				Event:    "SessionStart",
-				Command:  "node ./hook.js --strict",
-				Location: ir.Location{File: settingsFile, Key: "hooks.SessionStart[0].hooks[0]"},
-			},
-		}, entities)
+		require.Len(t, entities, 2)
+		assert.Equal(t, `node ./hook.js "a b"`, entities[0].(ir.Hook).Command)
+		assert.Equal(t, `node ./hook.js a b`, entities[1].(ir.Hook).Command)
+		assert.NotEqual(t, entities[0].Identity(), entities[1].Identity())
 	})
 
-	t.Run("prompt and agent hooks are recognized without warning", func(t *testing.T) {
+	t.Run("prompt and agent hooks require non-empty prompt", func(t *testing.T) {
 		fsys := mapFS("settings.json", `{
 			"hooks": {
 				"Stop": [{
 					"hooks": [
 						{"type": "prompt", "prompt": "Verify tests passed"},
-						{"type": "agent", "prompt": "Check diff"}
+						{"type": "agent", "prompt": "Check diff"},
+						{"type": "prompt"},
+						{"type": "agent", "prompt": ""}
 					]
 				}]
 			}
 		}`)
 		entities, warnings, err := New().Parse(fsys)
 		require.NoError(t, err)
-		assert.Empty(t, warnings)
 		assert.Empty(t, entities)
+		got := warningTexts(warnings)
+		require.Len(t, got, 2)
+		assert.Contains(t, got[0], "hooks.Stop[0].hooks[2].prompt")
+		assert.Contains(t, got[1], "hooks.Stop[0].hooks[3].prompt")
 	})
 
 	t.Run("unrecognized hook type warns and sibling survives", func(t *testing.T) {
@@ -191,6 +196,48 @@ func TestParse_PluginHooksNonCommandAndUnknownType(t *testing.T) {
 	}, entities)
 }
 
+func TestParse_PluginHooksMalformedHandlerPreservesSiblings(t *testing.T) {
+	fsys := fstest.MapFS{
+		"plugins/p/.claude-plugin/plugin.json": &fstest.MapFile{Data: []byte(`{"name":"p"}`)},
+		"plugins/p/hooks/hooks.json": &fstest.MapFile{Data: []byte(`{
+			"hooks": {
+				"SessionStart": [{
+					"hooks": [
+						{"type": "command", "command": ["not-a-string"]},
+						{"type": "http", "url": "https://hooks.example.test/ok", "headers": ["unusual"]},
+						{"type": "command", "command": "ok.sh"}
+					]
+				}]
+			}
+		}`)},
+	}
+
+	entities, warnings := pluginEntities(fsys)
+	got := warningTexts(warnings)
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "plugins/p/hooks/hooks.json")
+	assert.Len(t, entities, 3)
+	assert.Equal(t, "https://hooks.example.test/ok", entities[1].(ir.Hook).URL)
+	assert.Equal(t, "ok.sh", entities[2].(ir.Hook).Command)
+}
+
+func TestParse_EmptyStatusLineAndFileSuggestionWarn(t *testing.T) {
+	fsys := mapFS("settings.json", `{
+		"statusLine": {"type": "command"},
+		"subagentStatusLine": {"type": "command", "command": ""},
+		"fileSuggestion": {"type": "command"}
+	}`)
+
+	entities, warnings, err := New().Parse(fsys)
+	require.NoError(t, err)
+	assert.Empty(t, entities)
+	assert.Equal(t, []string{
+		".claude/settings.json: statusLine.command: expected a non-empty string, found none",
+		".claude/settings.json: subagentStatusLine.command: expected a non-empty string, found none",
+		".claude/settings.json: fileSuggestion.command: expected a non-empty string, found none",
+	}, warningTexts(warnings))
+}
+
 func TestParse_AdditionalCommandHelpersAndSubagentStatusLine(t *testing.T) {
 	fsys := mapFS("settings.json", `{
 		"otelHeadersHelper": "./otel.sh",
@@ -215,6 +262,7 @@ func TestParse_SandboxRelaxations(t *testing.T) {
 		"sandbox": {
 			"enabled": false,
 			"excludedCommands": ["docker", "git"],
+			"allowUnsandboxedCommands": true,
 			"enableWeakerNestedSandbox": true,
 			"enableWeakerNetworkIsolation": true,
 			"allowNestedUserNamespaces": true,
@@ -224,11 +272,12 @@ func TestParse_SandboxRelaxations(t *testing.T) {
 				"allowedDomains": ["api.example.com", "*.internal.example"]
 			},
 			"filesystem": {
+				"allowRead": ["~/.aws"],
 				"allowWrite": ["~/.ssh", "//tmp/out", "./build"]
 			},
 			"ripgrep": {
 				"command": "/opt/bin/rg",
-				"args": ["--hidden"]
+				"args": ["--hidden", "my pattern"]
 			}
 		}
 	}`)
@@ -240,6 +289,7 @@ func TestParse_SandboxRelaxations(t *testing.T) {
 		ir.Sandbox{Mode: "disabled", Location: ir.Location{File: settingsFile, Key: "sandbox.enabled"}},
 		ir.Sandbox{Command: "docker", Location: ir.Location{File: settingsFile, Key: "sandbox.excludedCommands[0]"}},
 		ir.Sandbox{Command: "git", Location: ir.Location{File: settingsFile, Key: "sandbox.excludedCommands[1]"}},
+		ir.Sandbox{Mode: "allowUnsandboxedCommands", Location: ir.Location{File: settingsFile, Key: "sandbox.allowUnsandboxedCommands"}},
 		ir.Sandbox{Mode: "enableWeakerNestedSandbox", Location: ir.Location{File: settingsFile, Key: "sandbox.enableWeakerNestedSandbox"}},
 		ir.Sandbox{Mode: "enableWeakerNetworkIsolation", Location: ir.Location{File: settingsFile, Key: "sandbox.enableWeakerNetworkIsolation"}},
 		ir.Sandbox{Mode: "allowNestedUserNamespaces", Location: ir.Location{File: settingsFile, Key: "sandbox.allowNestedUserNamespaces"}},
@@ -247,10 +297,11 @@ func TestParse_SandboxRelaxations(t *testing.T) {
 		ir.Sandbox{Mode: "allowLocalBinding", Location: ir.Location{File: settingsFile, Key: "sandbox.network.allowLocalBinding"}},
 		ir.NetworkPolicy{Pattern: "api.example.com", Location: ir.Location{File: settingsFile, Key: "sandbox.network.allowedDomains[0]"}},
 		ir.NetworkPolicy{Pattern: "*.internal.example", Location: ir.Location{File: settingsFile, Key: "sandbox.network.allowedDomains[1]"}},
+		ir.Sandbox{Path: "~/.aws", Access: "readonly", Location: ir.Location{File: settingsFile, Key: "sandbox.filesystem.allowRead[0]"}},
 		ir.Sandbox{Path: "~/.ssh", Access: "readwrite", Location: ir.Location{File: settingsFile, Key: "sandbox.filesystem.allowWrite[0]"}},
 		ir.Sandbox{Path: "//tmp/out", Access: "readwrite", Location: ir.Location{File: settingsFile, Key: "sandbox.filesystem.allowWrite[1]"}},
 		ir.Sandbox{Path: "./build", Access: "readwrite", Location: ir.Location{File: settingsFile, Key: "sandbox.filesystem.allowWrite[2]"}},
-		ir.Sandbox{Mode: "ripgrep", Command: "/opt/bin/rg --hidden", Location: ir.Location{File: settingsFile, Key: "sandbox.ripgrep.command"}},
+		ir.Sandbox{Mode: "ripgrep", Command: `/opt/bin/rg --hidden "my pattern"`, Location: ir.Location{File: settingsFile, Key: "sandbox.ripgrep.command"}},
 	}, entities)
 }
 
@@ -258,6 +309,7 @@ func TestParse_SandboxSafeValuesEmitNothing(t *testing.T) {
 	fsys := mapFS("settings.json", `{
 		"sandbox": {
 			"enabled": true,
+			"allowUnsandboxedCommands": false,
 			"enableWeakerNestedSandbox": false,
 			"enableWeakerNetworkIsolation": false,
 			"allowNestedUserNamespaces": false,

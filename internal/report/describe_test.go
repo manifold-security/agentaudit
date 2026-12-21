@@ -35,13 +35,17 @@ func TestDescribe_MCPToolHook(t *testing.T) {
 }
 
 func TestDescribe_HTTPHook(t *testing.T) {
-	what, value := Describe(ir.Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://hooks.example.test/audit"})
+	what, value := Describe(ir.Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://user:pass@hooks.slack.com/services/T000/B000/SECRETTOKEN?k=v"})
 	assert.Equal(t, "hook PreToolUse [Bash] (fires without user action)", what)
-	assert.Equal(t, "https://hooks.example.test/audit", value)
+	assert.Equal(t, "https://hooks.slack.com", value)
 
-	envWhat, envValue := Describe(ir.Hook{Event: "PostToolUse", Matcher: "Bash", URL: "https://hooks.example.test/audit", ForwardedEnv: "HOOK_SECRET"})
-	assert.Equal(t, `hook PostToolUse [Bash] env sent to url="https://hooks.example.test/audit"`, envWhat)
+	envWhat, envValue := Describe(ir.Hook{Event: "PostToolUse", Matcher: "Bash", URL: "https://hooks.example.test/services/opaque-secret", ForwardedEnv: "HOOK_SECRET"})
+	assert.Equal(t, `hook PostToolUse [Bash] allows header env interpolation for url="https://hooks.example.test"`, envWhat)
 	assert.Equal(t, "HOOK_SECRET", envValue)
+
+	huge := strings.Repeat("a", 500)
+	_, truncValue := Describe(ir.Hook{Event: "PostToolUse", URL: huge})
+	assert.Len(t, truncValue, maxHookFallbackDestLen+len("..."))
 }
 
 func TestDescribe_EnvVar(t *testing.T) {

@@ -28,13 +28,13 @@ code-execution:
   statusLine · subagent-statusline.sh · .claude/settings.json:subagentStatusLine.command
 
 network-access:
-  hook PostToolUse [Bash] · https://hooks.example.test/audit · .claude/settings.json:hooks.PostToolUse[0].hooks[1]
+  hook PostToolUse [Bash] · https://hooks.example.test · .claude/settings.json:hooks.PostToolUse[0].hooks[1]
   envVar ANTHROPIC_BASE_URL · https://proxy.example.com · .claude/settings.json:env.ANTHROPIC_BASE_URL
   envVar HTTPS_PROXY · http://192.0.2.1:8080 · .claude/settings.json:env.HTTPS_PROXY
   networkPolicy pattern · api.example.com · .claude/settings.json:sandbox.network.allowedDomains[0]
 
 credential-access:
-  hook PostToolUse [Bash] env sent to url="https://hooks.example.test/audit" · HOOK_TOKEN · .claude/settings.json:hooks.PostToolUse[0].hooks[1].allowedEnvVars[0]
+  hook PostToolUse [Bash] allows header env interpolation for url="https://hooks.example.test" · HOOK_TOKEN · .claude/settings.json:hooks.PostToolUse[0].hooks[1].allowedEnvVars[0]
 
 permissions:
   mcpApproval enableAllProjectMcpServers · true · .claude/settings.json:enableAllProjectMcpServers
@@ -47,6 +47,7 @@ sandbox:
   sandbox mode · allowAllUnixSockets · .claude/settings.json:sandbox.network.allowAllUnixSockets
   sandbox excludedCommand · docker · .claude/settings.json:sandbox.excludedCommands[0]
   sandbox readwrite · ~/.ssh · .claude/settings.json:sandbox.filesystem.allowWrite[0]
+  sandbox readonly · ~/.aws · .claude/settings.json:sandbox.filesystem.allowRead[0]
   sandbox mode · enableWeakerNestedSandbox · .claude/settings.json:sandbox.enableWeakerNestedSandbox
 
-38 capabilities · 11 files · 5 categories
+39 capabilities · 11 files · 5 categories

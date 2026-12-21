@@ -110,10 +110,7 @@ func parseCommand(data []byte, file string, room int) ([]ir.Entity, *adapter.War
 	hooks, err := hookGroupsFromNode(t.Frontmatter.Hooks, faults.room)
 	faults.mark("hooks", err)
 
-	entities, hookWarnings := hookEntities(hooks, file)
-	for _, w := range hookWarnings {
-		faults.add(w.Err.Error())
-	}
+	entities := hookEntitiesToFaults(hooks, file, &faults)
 	entities = append(entities, inlineShellFromBody(t.Body, t.FirstLine, t.Shell, file)...)
 
 	return entities, firstWarning(t.Warning, faults, file)

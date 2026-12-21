@@ -84,9 +84,39 @@
     ]
   },
   {
+    "id": "claude.sandbox.readable-path",
+    "name": "Sandbox grants read access beyond the workspace",
+    "description": "sandbox.filesystem.allowRead re-opens paths within denyRead regions to sandboxed subprocesses. When pointing to an absolute, home, or parent-relative path beyond the project directory, it can expose credential stores or host files to sandboxed commands. Administrator or managed allowManagedReadPathsOnly settings can limit project-defined read paths.",
+    "category": ["sandbox", "filesystem-access"],
+    "appliesTo": ["claude-code"],
+    "target": "sandbox",
+    "match": {
+      "condition": "and",
+      "rules": [
+        {"field": "access", "op": "equals", "value": "readonly"},
+        {"field": "path", "op": "exists"},
+        {"field": "path", "op": "matches", "value": "^(/|\\\\|~|\\$HOME|\\.\\.(/|\\\\|$)|[A-Za-z]:)"}
+      ]
+    },
+    "message": "sandbox.filesystem.allowRead grants read access beyond the project directory (administrator settings may restrict this)",
+    "references": ["https://code.claude.com/docs/en/sandboxing"],
+    "examples": [
+      {"path": "~/.aws", "access": "readonly"},
+      {"path": "//etc/passwd", "access": "readonly"},
+      {"path": "../secrets", "access": "readonly"}
+    ],
+    "negative_examples": [
+      {"path": "", "access": "readonly"},
+      {"path": "./docs", "access": "readonly"},
+      {"path": "vendor", "access": "readonly"},
+      {"path": "~/.ssh", "access": "readwrite"},
+      {"socketPath": "/tmp/app.sock"}
+    ]
+  },
+  {
     "id": "claude.sandbox.weakened",
     "name": "Sandbox isolation is disabled or weakened",
-    "description": "The sandbox block disables sandboxing (enabled: false) or turns on a documented relaxation (enableWeakerNestedSandbox, enableWeakerNetworkIsolation, allowLocalBinding, allowNestedUserNamespaces) that weakens filesystem, network, or namespace confinement. Administrator or managed settings can override these switches.",
+    "description": "The sandbox block disables sandboxing (enabled: false) or turns on a documented relaxation (allowUnsandboxedCommands, enableWeakerNestedSandbox, enableWeakerNetworkIsolation, allowLocalBinding, allowNestedUserNamespaces) that weakens filesystem, network, or namespace confinement. Administrator or managed settings can override these switches.",
     "category": ["sandbox"],
     "appliesTo": ["claude-code"],
     "target": "sandbox",
@@ -95,6 +125,7 @@
       "rules": [
         {"field": "mode", "op": "in", "value": [
           "disabled",
+          "allowUnsandboxedCommands",
           "enableWeakerNestedSandbox",
           "enableWeakerNetworkIsolation",
           "allowLocalBinding",
@@ -106,6 +137,7 @@
     "references": ["https://code.claude.com/docs/en/sandboxing"],
     "examples": [
       {"mode": "disabled"},
+      {"mode": "allowUnsandboxedCommands"},
       {"mode": "enableWeakerNestedSandbox"},
       {"mode": "enableWeakerNetworkIsolation"},
       {"mode": "allowLocalBinding"},

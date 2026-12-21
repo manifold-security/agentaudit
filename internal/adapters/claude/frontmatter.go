@@ -270,11 +270,7 @@ func entitiesFromSubagent(fm subagentFrontmatter, file string, isPlugin bool, fa
 	if !isPlugin {
 		hooks, err := hookGroupsFromNode(fm.Hooks, faults.room)
 		faults.mark("hooks", err)
-		hookEnts, hookWarnings := hookEntities(hooks, file)
-		entities = append(entities, hookEnts...)
-		for _, w := range hookWarnings {
-			faults.add(w.Err.Error())
-		}
+		entities = append(entities, hookEntitiesToFaults(hooks, file, faults)...)
 
 		servers, err := mcpEntitiesFromNode(fm.MCPServers, file, faults.room)
 		faults.mark("mcpServers", err)
@@ -698,11 +694,7 @@ func entitiesFromSkill(fm skillFrontmatter, file string, faults *keyFaults) []ir
 
 	hooks, err := hookGroupsFromNode(fm.Hooks, faults.room)
 	faults.mark("hooks", err)
-	hookEnts, hookWarnings := hookEntities(hooks, file)
-	entities = append(entities, hookEnts...)
-	for _, w := range hookWarnings {
-		faults.add(w.Err.Error())
-	}
+	entities = append(entities, hookEntitiesToFaults(hooks, file, faults)...)
 
 	name, nerr := scalarFromNode(fm.Name)
 	faults.mark("name", nerr)

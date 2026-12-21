@@ -135,9 +135,15 @@ func TestNonKeyFieldsExcludedFromIdentity(t *testing.T) {
 	h2 := Hook{Event: "PreToolUse", Matcher: "Bash", MCPServer: "audit", MCPTool: "record"}
 	assert.Equal(t, h1.Identity(), h2.Identity())
 
-	h3 := Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://a.example", ForwardedEnv: "TOKEN_A"}
-	h4 := Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://b.example", ForwardedEnv: "TOKEN_B"}
-	assert.Equal(t, h3.Identity(), h4.Identity())
+	// HTTP hooks distinguish destination URL and ForwardedEnv so changing an
+	// endpoint or variable produces a distinct finding ID.
+	h3 := Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://a.example/hook"}
+	h4 := Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://b.example/hook"}
+	h5 := Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://a.example/hook", ForwardedEnv: "TOKEN_A"}
+	h6 := Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://a.example/hook", ForwardedEnv: "TOKEN_B"}
+	assert.NotEqual(t, h3.Identity(), h4.Identity())
+	assert.NotEqual(t, h3.Identity(), h5.Identity())
+	assert.NotEqual(t, h5.Identity(), h6.Identity())
 
 	m1 := MCPServer{Name: "docs", Transport: TransportHTTP, URL: "https://a", HeadersHelper: "./headers.sh"}
 	m2 := MCPServer{Name: "docs", Transport: TransportHTTP, URL: "https://a", ForwardedEnv: "DOCS_TOKEN"}
