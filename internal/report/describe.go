@@ -27,8 +27,14 @@ func Describe(e ir.Entity) (what, value string) {
 func describe(e ir.Entity) (what, value string) {
 	switch v := e.(type) {
 	case ir.Hook:
+		if v.ForwardedEnv != "" {
+			return fmt.Sprintf("%s env sent to url=%q", hookLine(v), v.URL), v.ForwardedEnv
+		}
 		if v.MCPTool != "" {
 			return hookLine(v), fmt.Sprintf("mcp_tool server=%q tool=%q", v.MCPServer, v.MCPTool)
+		}
+		if v.URL != "" {
+			return hookLine(v), v.URL
 		}
 		return hookLine(v), v.Command
 	case ir.MCPServer:
@@ -276,6 +282,10 @@ func pluginExecutableLine(v ir.PluginExecutable) string {
 // so a bare label would leave the column reading the same for all of them.
 func sandboxGrant(v ir.Sandbox) (what, value string) {
 	switch {
+	case v.Mode == "ripgrep" && v.Command != "":
+		return "sandbox ripgrep", v.Command
+	case v.Command != "":
+		return "sandbox excludedCommand", v.Command
 	case v.Mode != "":
 		return "sandbox mode", v.Mode
 	case v.Access != "":

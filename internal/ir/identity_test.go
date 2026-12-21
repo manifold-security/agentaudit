@@ -144,6 +144,12 @@ func TestNonKeyFieldsExcludedFromIdentity(t *testing.T) {
 		t.Fatalf("Hook Identity() differs by the MCP tool it calls: %q vs %q", h1.Identity(), h2.Identity())
 	}
 
+	h3 := Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://a.example", ForwardedEnv: "TOKEN_A"}
+	h4 := Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://b.example", ForwardedEnv: "TOKEN_B"}
+	if h3.Identity() != h4.Identity() {
+		t.Fatalf("Hook Identity() differs by HTTP URL or ForwardedEnv: %q vs %q", h3.Identity(), h4.Identity())
+	}
+
 	m1 := MCPServer{Name: "docs", Transport: TransportHTTP, URL: "https://a", HeadersHelper: "./headers.sh"}
 	m2 := MCPServer{Name: "docs", Transport: TransportHTTP, URL: "https://a", ForwardedEnv: "DOCS_TOKEN"}
 	if m1.Identity() != m2.Identity() {
@@ -179,6 +185,10 @@ func TestSandboxIdentityDistinguishesEveryGrantForm(t *testing.T) {
 		{SocketPath: "/tmp/one.sock"},
 		{SocketPath: "mode"},
 		{Mode: "insecure_none"},
+		{Mode: "allowAllUnixSockets"},
+		{Command: "docker"},
+		{Command: "git"},
+		{Mode: "ripgrep", Command: "docker"},
 		{Path: "/etc", Access: "readonly"},
 		{Path: "/etc", Access: "readwrite"},
 		{Path: "/var", Access: "readonly"},

@@ -5,8 +5,11 @@ package ir
 type Sandbox struct {
 	// SocketPath is a Unix socket admitted into the sandbox.
 	SocketPath string
-	// Mode is the sandbox type a configuration selects, verbatim.
+	// Mode is the sandbox type or relaxation a configuration selects, verbatim.
 	Mode string
+	// Command is a command excluded from the sandbox or a binary override
+	// configured inside the sandbox block.
+	Command string
 	// Path is a filesystem location opened beyond the workspace.
 	Path string
 	// Access is the level Path is opened under.
@@ -20,6 +23,9 @@ func (Sandbox) Kind() string { return KindSandbox }
 func (s Sandbox) Identity() string {
 	if s.SocketPath != "" {
 		return identity(KindSandbox, s.SocketPath)
+	}
+	if s.Command != "" {
+		return identity(KindSandbox, s.Mode, "command", s.Command)
 	}
 	return identity(KindSandbox, s.Mode, s.Path, s.Access)
 }

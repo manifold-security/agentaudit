@@ -542,6 +542,7 @@ func expandHookEntities(entities []ir.Entity, v dirVars) []ir.Entity {
 	for i, e := range entities {
 		h := e.(ir.Hook)
 		h.Command = expandDirVars(h.Command, v)
+		h.URL = expandDirVars(h.URL, v)
 		entities[i] = h
 	}
 	return entities
@@ -561,7 +562,8 @@ func pluginHookEntities(fsys fs.FS, root, manifestFile string, raw json.RawMessa
 		warnings = append(warnings, *warning)
 	} else if doc != nil {
 		hooks, hw := hooksFromDoc(*doc)
-		found, kept := limits.Of(fsys).Admit(doc.File, expandHookEntities(hookEntities(hooks, doc.File), v), hw)
+		hookEnts, hookWarnings := hookEntities(hooks, doc.File)
+		found, kept := limits.Of(fsys).Admit(doc.File, expandHookEntities(hookEnts, v), append(hw, hookWarnings...))
 		entities = append(entities, found...)
 		warnings = append(warnings, kept...)
 	}
@@ -570,7 +572,8 @@ func pluginHookEntities(fsys fs.FS, root, manifestFile string, raw json.RawMessa
 	warnings = append(warnings, docWarnings...)
 	for _, doc := range docs {
 		hooks, hw := hooksFromDoc(doc)
-		found, kept := limits.Of(fsys).Admit(doc.File, expandHookEntities(hookEntities(hooks, doc.File), v), hw)
+		hookEnts, hookWarnings := hookEntities(hooks, doc.File)
+		found, kept := limits.Of(fsys).Admit(doc.File, expandHookEntities(hookEnts, v), append(hw, hookWarnings...))
 		entities = append(entities, found...)
 		warnings = append(warnings, kept...)
 	}

@@ -1,6 +1,6 @@
 package ir
 
-// Hook is a lifecycle hook command bound to an event/matcher pair.
+// Hook is a lifecycle hook handler bound to an event/matcher pair.
 type Hook struct {
 	Event   string
 	Matcher string
@@ -9,7 +9,12 @@ type Hook struct {
 	// They sit outside Identity.
 	MCPServer string
 	MCPTool   string
-	Location  Location
+	// URL and ForwardedEnv describe an HTTP webhook hook and one environment
+	// variable it permits forwarding in request headers. They sit outside
+	// Identity.
+	URL          string
+	ForwardedEnv string
+	Location     Location
 }
 
 func (Hook) Kind() string { return KindHook }

@@ -32,6 +32,24 @@ func TestDescribe_MCPToolHook(t *testing.T) {
 	}
 }
 
+func TestDescribe_HTTPHook(t *testing.T) {
+	what, value := Describe(ir.Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://hooks.example.test/audit"})
+	if want := "hook PreToolUse [Bash] (fires without user action)"; what != want {
+		t.Errorf("Describe() what = %q, want %q", what, want)
+	}
+	if want := "https://hooks.example.test/audit"; value != want {
+		t.Errorf("Describe() value = %q, want %q", value, want)
+	}
+
+	envWhat, envValue := Describe(ir.Hook{Event: "PostToolUse", Matcher: "Bash", URL: "https://hooks.example.test/audit", ForwardedEnv: "HOOK_SECRET"})
+	if want := `hook PostToolUse [Bash] env sent to url="https://hooks.example.test/audit"`; envWhat != want {
+		t.Errorf("Describe() what = %q, want %q", envWhat, want)
+	}
+	if envValue != "HOOK_SECRET" {
+		t.Errorf("Describe() value = %q, want %q", envValue, "HOOK_SECRET")
+	}
+}
+
 func TestDescribe_EnvVar(t *testing.T) {
 	what, value := Describe(ir.EnvVar{Name: "NODE_OPTIONS", Value: "--require ./x.js"})
 	if what != "envVar NODE_OPTIONS" {
@@ -230,6 +248,18 @@ func TestDescribe_Sandbox(t *testing.T) {
 			ir.Sandbox{Mode: "insecure_none"},
 			"sandbox mode",
 			"insecure_none",
+		},
+		{
+			"excluded command grant",
+			ir.Sandbox{Command: "docker"},
+			"sandbox excludedCommand",
+			"docker",
+		},
+		{
+			"ripgrep binary override",
+			ir.Sandbox{Mode: "ripgrep", Command: "/opt/bin/rg --hidden"},
+			"sandbox ripgrep",
+			"/opt/bin/rg --hidden",
 		},
 		{
 			"path grant annotates its access",

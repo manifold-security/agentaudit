@@ -276,7 +276,6 @@ func TestParseCommandFile_UnreadableHookWarnsAndKeepsTheBodyCommand(t *testing.T
 
 	entities, warning := parseCommandFile([]byte(data), file)
 	want := []ir.Entity{
-		ir.Hook{Event: "SessionStart", Location: ir.Location{File: file, Key: "hooks.SessionStart[0].hooks[0]"}},
 		ir.InlineShell{Command: "echo hi", Form: "inline", Shell: "bash", Location: ir.Location{File: file, Key: "body[8]"}},
 	}
 	if !reflect.DeepEqual(entities, want) {

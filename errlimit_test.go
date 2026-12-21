@@ -81,7 +81,7 @@ func TestJSONNestedPastTheDecoderDepthIsALimitRefusal(t *testing.T) {
 		beside map[string]string
 	}{
 		{".mcp.json", projectScan, ".mcp.json", `{` + servers + `,"z":%s}`, nil},
-		{".claude/settings.json", projectScan, settingsFile, `{` + hooks + `,"z":%s}`, nil},
+		{".claude/settings.json", projectScan, settingsFile, `{` + hooks + `,"companyAnnouncements":%s}`, nil},
 		{".claude.json", globalScan, ".claude.json", `{` + servers + `,"z":%s}`, nil},
 		{".cursor/mcp.json", projectScan, ".cursor/mcp.json", `{` + servers + `,"z":%s}`, nil},
 		{".cursor/hooks.json", projectScan, ".cursor/hooks.json", `{"version":1,"hooks":{"stop":[{"command":"` + shell + `"}]},"z":%s}`, nil},

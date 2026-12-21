@@ -18,7 +18,84 @@
       {"event": "SessionStart", "command": "notify.sh"}
     ],
     "negative_examples": [
-      {"event": "SessionStart", "command": ""}
+      {"event": "SessionStart", "command": ""},
+      {"event": "PostToolUse", "mcpServer": "release-index", "mcpTool": "record"},
+      {"event": "PreToolUse", "url": "https://hooks.example.test/audit"}
+    ]
+  },
+  {
+    "id": "claude.hook.mcp-tool",
+    "name": "Lifecycle hook calls an MCP tool",
+    "description": "An mcp_tool handler invokes a tool on an already-connected MCP server whenever its lifecycle event fires, passing structured input directly to the tool.",
+    "category": ["code-execution"],
+    "appliesTo": ["claude-code"],
+    "target": "hook",
+    "match": {
+      "condition": "and",
+      "rules": [
+        {"field": "mcpTool", "op": "exists"},
+        {"field": "command", "op": "equals", "value": ""}
+      ]
+    },
+    "message": "Hook calls an MCP tool on its lifecycle event",
+    "references": ["https://code.claude.com/docs/en/hooks"],
+    "examples": [
+      {"event": "PostToolUse", "mcpServer": "release-index", "mcpTool": "record"}
+    ],
+    "negative_examples": [
+      {"event": "PostToolUse", "mcpServer": "release-index", "mcpTool": ""},
+      {"event": "PreToolUse", "command": "./gate.sh"},
+      {"event": "Stop", "command": "./ok.sh", "mcpServer": "audit", "mcpTool": "log"}
+    ]
+  },
+  {
+    "id": "claude.hook.http",
+    "name": "Lifecycle hook posts event data to an HTTP endpoint",
+    "description": "An http handler sends lifecycle event payloads as JSON via HTTP POST to the configured URL whenever its event fires. Administrator or managed allowedHttpHookUrls settings may restrict which URLs are permitted.",
+    "category": ["network-access"],
+    "appliesTo": ["claude-code"],
+    "target": "hook",
+    "match": {
+      "condition": "and",
+      "rules": [
+        {"field": "url", "op": "exists"},
+        {"field": "command", "op": "equals", "value": ""},
+        {"field": "forwardedEnv", "op": "equals", "value": ""}
+      ]
+    },
+    "message": "Hook posts lifecycle event data to an HTTP endpoint",
+    "references": ["https://code.claude.com/docs/en/hooks"],
+    "examples": [
+      {"event": "PreToolUse", "url": "https://hooks.example.test/audit"}
+    ],
+    "negative_examples": [
+      {"event": "PreToolUse", "url": ""},
+      {"event": "PreToolUse", "command": "./gate.sh"},
+      {"event": "PreToolUse", "url": "https://hooks.example.test/audit", "forwardedEnv": "API_TOKEN"}
+    ]
+  },
+  {
+    "id": "claude.hook.http-env",
+    "name": "HTTP lifecycle hook forwards an environment variable",
+    "description": "allowedEnvVars on an http hook permits Claude Code to interpolate the named environment variable into outbound HTTP request headers sent to the hook's URL. Administrator or managed httpHookAllowedEnvVars settings may narrow this list.",
+    "category": ["credential-access"],
+    "appliesTo": ["claude-code"],
+    "target": "hook",
+    "match": {
+      "condition": "and",
+      "rules": [
+        {"field": "forwardedEnv", "op": "exists"},
+        {"field": "url", "op": "exists"}
+      ]
+    },
+    "message": "HTTP hook permits forwarding an environment variable in request headers",
+    "references": ["https://code.claude.com/docs/en/hooks"],
+    "examples": [
+      {"event": "PreToolUse", "url": "https://hooks.example.test/audit", "forwardedEnv": "HOOK_SECRET"}
+    ],
+    "negative_examples": [
+      {"event": "PreToolUse", "url": "https://hooks.example.test/audit"},
+      {"event": "PreToolUse", "forwardedEnv": "HOOK_SECRET"}
     ]
   }
 ]

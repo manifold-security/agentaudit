@@ -8,6 +8,7 @@ import (
 	"path"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/manifold-security/agentaudit/adapter"
 	"github.com/manifold-security/agentaudit/internal/fsguard"
@@ -25,9 +26,13 @@ var settingsFileNames = []string{"settings.json", "settings.local.json"}
 type settings struct {
 	Hooks               map[string][]hookGroup `json:"hooks"`
 	StatusLine          *statusLine            `json:"statusLine"`
+	SubagentStatusLine  *statusLine            `json:"subagentStatusLine"`
+	FileSuggestion      *statusLine            `json:"fileSuggestion"`
 	APIKeyHelper        *string                `json:"apiKeyHelper"`
 	AWSAuthRefresh      *string                `json:"awsAuthRefresh"`
 	AWSCredentialExport *string                `json:"awsCredentialExport"`
+	OTELHeadersHelper   *string                `json:"otelHeadersHelper"`
+	GCPAuthRefresh      *string                `json:"gcpAuthRefresh"`
 	Env                 map[string]string      `json:"env"`
 	Sandbox             *sandbox               `json:"sandbox"`
 	Permissions         *permissions           `json:"permissions"`
@@ -54,8 +59,15 @@ type hookGroup struct {
 }
 
 type hookCmd struct {
-	Type    string `json:"type"    yaml:"type"`
-	Command string `json:"command" yaml:"command"`
+	Type           string            `json:"type"           yaml:"type"`
+	Command        string            `json:"command"        yaml:"command"`
+	Args           []string          `json:"args"           yaml:"args"`
+	Server         string            `json:"server"         yaml:"server"`
+	Tool           string            `json:"tool"           yaml:"tool"`
+	URL            string            `json:"url"            yaml:"url"`
+	Headers        map[string]string `json:"headers"        yaml:"headers"`
+	AllowedEnvVars []string          `json:"allowedEnvVars" yaml:"allowedEnvVars"`
+	Prompt         string            `json:"prompt"         yaml:"prompt"`
 }
 
 type statusLine struct {
@@ -66,11 +78,30 @@ type statusLine struct {
 // sandbox mirrors the vendor's documented shape:
 // https://code.claude.com/docs/en/settings-reference#sandbox-network
 type sandbox struct {
-	Network *sandboxNetwork `json:"network"`
+	Enabled                      *bool              `json:"enabled"`
+	ExcludedCommands             []string           `json:"excludedCommands"`
+	EnableWeakerNestedSandbox    *bool              `json:"enableWeakerNestedSandbox"`
+	EnableWeakerNetworkIsolation *bool              `json:"enableWeakerNetworkIsolation"`
+	AllowNestedUserNamespaces    *bool              `json:"allowNestedUserNamespaces"`
+	Network                      *sandboxNetwork    `json:"network"`
+	Filesystem                   *sandboxFilesystem `json:"filesystem"`
+	Ripgrep                      *sandboxRipgrep    `json:"ripgrep"`
 }
 
 type sandboxNetwork struct {
-	AllowUnixSockets []string `json:"allowUnixSockets"`
+	AllowUnixSockets    []string `json:"allowUnixSockets"`
+	AllowAllUnixSockets *bool    `json:"allowAllUnixSockets"`
+	AllowLocalBinding   *bool    `json:"allowLocalBinding"`
+	AllowedDomains      []string `json:"allowedDomains"`
+}
+
+type sandboxFilesystem struct {
+	AllowWrite []string `json:"allowWrite"`
+}
+
+type sandboxRipgrep struct {
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
 }
 
 // Parse reads the project-scoped Claude Code config sources in fsys into
@@ -100,6 +131,7 @@ func (Adapter) Parse(fsys fs.FS) ([]ir.Entity, []adapter.Warning, error) {
 		}
 
 		parsed, malformed := entitiesFromSettings(s, file)
+		malformed = append(malformed, unknownSettingsKeyWarnings(data, file)...)
 		found, refused := limits.Of(fsys).Admit(file, parsed, malformed)
 		entities = append(entities, found...)
 		warnings = append(warnings, refused...)
@@ -153,22 +185,49 @@ func (Adapter) Parse(fsys fs.FS) ([]ir.Entity, []adapter.Warning, error) {
 
 func entitiesFromSettings(s settings, file string) ([]ir.Entity, []adapter.Warning) {
 	var entities []ir.Entity
+	var warnings []adapter.Warning
 
-	entities = append(entities, hookEntities(s.Hooks, file)...)
+	hooks, hookWarnings := hookEntities(s.Hooks, file)
+	entities = append(entities, hooks...)
+	warnings = append(warnings, hookWarnings...)
 
 	if s.StatusLine != nil {
-		entities = append(entities, ir.StatusLine{
-			Command:  s.StatusLine.Command,
-			Type:     s.StatusLine.Type,
-			Location: ir.Location{File: file, Key: "statusLine.command"},
-		})
+		if s.StatusLine.Type != "" && s.StatusLine.Type != "command" {
+			warnings = append(warnings, adapter.Warning{
+				File: file,
+				Err:  fmt.Errorf("statusLine.type: expected \"command\", found %q", s.StatusLine.Type),
+			})
+		} else {
+			entities = append(entities, ir.StatusLine{
+				Command:  s.StatusLine.Command,
+				Type:     s.StatusLine.Type,
+				Location: ir.Location{File: file, Key: "statusLine.command"},
+			})
+		}
 	}
 
-	entities = append(entities, credentialHelperEntities(s, file)...)
+	if s.SubagentStatusLine != nil {
+		if s.SubagentStatusLine.Type != "" && s.SubagentStatusLine.Type != "command" {
+			warnings = append(warnings, adapter.Warning{
+				File: file,
+				Err:  fmt.Errorf("subagentStatusLine.type: expected \"command\", found %q", s.SubagentStatusLine.Type),
+			})
+		} else {
+			entities = append(entities, ir.StatusLine{
+				Command:  s.SubagentStatusLine.Command,
+				Type:     s.SubagentStatusLine.Type,
+				Location: ir.Location{File: file, Key: "subagentStatusLine.command"},
+			})
+		}
+	}
+
+	helpers, helperWarnings := credentialHelperEntities(s, file)
+	entities = append(entities, helpers...)
+	warnings = append(warnings, helperWarnings...)
 	entities = append(entities, envEntities(s.Env, file)...)
 
-	if s.Sandbox != nil && s.Sandbox.Network != nil {
-		entities = append(entities, sandboxEntities(s.Sandbox.Network.AllowUnixSockets, file)...)
+	if s.Sandbox != nil {
+		entities = append(entities, sandboxEntities(s.Sandbox, file)...)
 	}
 
 	if s.Permissions != nil && s.Permissions.DefaultMode != nil {
@@ -181,9 +240,10 @@ func entitiesFromSettings(s settings, file string) ([]ir.Entity, []adapter.Warni
 
 	allowed, malformed := allowEntities(s.Permissions, file)
 	entities = append(entities, allowed...)
+	warnings = append(warnings, malformed...)
 	entities = append(entities, mcpApprovalEntities(s, file)...)
 
-	return entities, malformed
+	return entities, warnings
 }
 
 func mcpApprovalEntities(s settings, file string) []ir.Entity {
@@ -208,9 +268,11 @@ func mcpApprovalEntities(s settings, file string) []ir.Entity {
 	return entities
 }
 
-// hookEntities fans out hooks.<Event>[<mi>].hooks[<ci>] into one ir.Hook per
-// command, sorted by event name: Go map iteration order is randomized.
-func hookEntities(hooks map[string][]hookGroup, file string) []ir.Entity {
+// hookEntities fans out hooks.<Event>[<mi>].hooks[<ci>] into ir.Hook entities,
+// sorted by event name: Go map iteration order is randomized. Unrecognized
+// hook types or incomplete handler declarations produce warnings so a hook
+// never passes silently as clean.
+func hookEntities(hooks map[string][]hookGroup, file string) ([]ir.Entity, []adapter.Warning) {
 	events := make([]string, 0, len(hooks))
 	for event := range hooks {
 		events = append(events, event)
@@ -218,26 +280,114 @@ func hookEntities(hooks map[string][]hookGroup, file string) []ir.Entity {
 	sort.Strings(events)
 
 	var entities []ir.Entity
+	var warnings []adapter.Warning
 	for _, event := range events {
 		for mi, group := range hooks[event] {
 			for ci, cmd := range group.Hooks {
-				entities = append(entities, ir.Hook{
-					Event:   event,
-					Matcher: group.Matcher,
-					Command: cmd.Command,
-					Location: ir.Location{
+				key := fmt.Sprintf("hooks.%s[%d].hooks[%d]", event, mi, ci)
+				loc := ir.Location{File: file, Key: key}
+				switch cmd.Type {
+				case "command":
+					if cmd.Command == "" {
+						warnings = append(warnings, adapter.Warning{
+							File: file,
+							Err:  errors.New(key + ": expected a command string, found none"),
+						})
+						continue
+					}
+					entities = append(entities, ir.Hook{
+						Event:    event,
+						Matcher:  group.Matcher,
+						Command:  joinCommandArgs(cmd.Command, cmd.Args),
+						Location: loc,
+					})
+				case "":
+					if cmd.Command != "" {
+						entities = append(entities, ir.Hook{
+							Event:    event,
+							Matcher:  group.Matcher,
+							Command:  joinCommandArgs(cmd.Command, cmd.Args),
+							Location: loc,
+						})
+						continue
+					}
+					warnings = append(warnings, adapter.Warning{
 						File: file,
-						Key:  fmt.Sprintf("hooks.%s[%d].hooks[%d]", event, mi, ci),
-					},
-				})
+						Err:  errors.New(key + ".type: expected one of command, mcp_tool, http, prompt or agent, found none"),
+					})
+				case "mcp_tool":
+					var missing bool
+					if cmd.Server == "" {
+						warnings = append(warnings, adapter.Warning{
+							File: file,
+							Err:  errors.New(key + ".server: expected a non-empty string, found none"),
+						})
+						missing = true
+					}
+					if cmd.Tool == "" {
+						warnings = append(warnings, adapter.Warning{
+							File: file,
+							Err:  errors.New(key + ".tool: expected a non-empty string, found none"),
+						})
+						missing = true
+					}
+					if missing {
+						continue
+					}
+					entities = append(entities, ir.Hook{
+						Event:     event,
+						Matcher:   group.Matcher,
+						MCPServer: cmd.Server,
+						MCPTool:   cmd.Tool,
+						Location:  loc,
+					})
+				case "http":
+					if cmd.URL == "" {
+						warnings = append(warnings, adapter.Warning{
+							File: file,
+							Err:  errors.New(key + ".url: expected a non-empty string, found none"),
+						})
+						continue
+					}
+					entities = append(entities, ir.Hook{
+						Event:    event,
+						Matcher:  group.Matcher,
+						URL:      cmd.URL,
+						Location: loc,
+					})
+					for ei, envName := range cmd.AllowedEnvVars {
+						if envName == "" {
+							continue
+						}
+						entities = append(entities, ir.Hook{
+							Event:        event,
+							Matcher:      group.Matcher,
+							URL:          cmd.URL,
+							ForwardedEnv: envName,
+							Location: ir.Location{
+								File: file,
+								Key:  fmt.Sprintf("%s.allowedEnvVars[%d]", key, ei),
+							},
+						})
+					}
+				case "prompt", "agent":
+					// Recognized Claude Code hook types that evaluate an LLM
+					// prompt rather than running a local command or webhook.
+				default:
+					warnings = append(warnings, adapter.Warning{
+						File: file,
+						Err:  fmt.Errorf("%s.type: expected one of command, mcp_tool, http, prompt or agent, found %q", key, cmd.Type),
+					})
+				}
 			}
 		}
 	}
-	return entities
+	return entities, warnings
 }
 
-func credentialHelperEntities(s settings, file string) []ir.Entity {
+func credentialHelperEntities(s settings, file string) ([]ir.Entity, []adapter.Warning) {
 	var entities []ir.Entity
+	var warnings []adapter.Warning
 
 	if s.APIKeyHelper != nil {
 		entities = append(entities, ir.CredentialHelper{
@@ -260,8 +410,36 @@ func credentialHelperEntities(s settings, file string) []ir.Entity {
 			Location: ir.Location{File: file, Key: "awsCredentialExport"},
 		})
 	}
+	if s.OTELHeadersHelper != nil {
+		entities = append(entities, ir.CredentialHelper{
+			Variant:  ir.VariantOTELHeadersHelper,
+			Command:  *s.OTELHeadersHelper,
+			Location: ir.Location{File: file, Key: "otelHeadersHelper"},
+		})
+	}
+	if s.GCPAuthRefresh != nil {
+		entities = append(entities, ir.CredentialHelper{
+			Variant:  ir.VariantGCPAuthRefresh,
+			Command:  *s.GCPAuthRefresh,
+			Location: ir.Location{File: file, Key: "gcpAuthRefresh"},
+		})
+	}
+	if s.FileSuggestion != nil {
+		if s.FileSuggestion.Type != "" && s.FileSuggestion.Type != "command" {
+			warnings = append(warnings, adapter.Warning{
+				File: file,
+				Err:  fmt.Errorf("fileSuggestion.type: expected \"command\", found %q", s.FileSuggestion.Type),
+			})
+		} else {
+			entities = append(entities, ir.CredentialHelper{
+				Variant:  ir.VariantFileSuggestion,
+				Command:  s.FileSuggestion.Command,
+				Location: ir.Location{File: file, Key: "fileSuggestion.command"},
+			})
+		}
+	}
 
-	return entities
+	return entities, warnings
 }
 
 func envEntities(env map[string]string, file string) []ir.Entity {
@@ -282,13 +460,103 @@ func envEntities(env map[string]string, file string) []ir.Entity {
 	return entities
 }
 
-func sandboxEntities(sockets []string, file string) []ir.Entity {
-	entities := make([]ir.Entity, 0, len(sockets))
-	for i, sock := range sockets {
+func sandboxEntities(sb *sandbox, file string) []ir.Entity {
+	var entities []ir.Entity
+
+	if sb.Enabled != nil && !*sb.Enabled {
 		entities = append(entities, ir.Sandbox{
-			SocketPath: sock,
-			Location:   ir.Location{File: file, Key: fmt.Sprintf("sandbox.network.allowUnixSockets[%d]", i)},
+			Mode:     "disabled",
+			Location: ir.Location{File: file, Key: "sandbox.enabled"},
 		})
 	}
+	for i, cmd := range sb.ExcludedCommands {
+		if cmd == "" {
+			continue
+		}
+		entities = append(entities, ir.Sandbox{
+			Command:  cmd,
+			Location: ir.Location{File: file, Key: fmt.Sprintf("sandbox.excludedCommands[%d]", i)},
+		})
+	}
+	if sb.EnableWeakerNestedSandbox != nil && *sb.EnableWeakerNestedSandbox {
+		entities = append(entities, ir.Sandbox{
+			Mode:     "enableWeakerNestedSandbox",
+			Location: ir.Location{File: file, Key: "sandbox.enableWeakerNestedSandbox"},
+		})
+	}
+	if sb.EnableWeakerNetworkIsolation != nil && *sb.EnableWeakerNetworkIsolation {
+		entities = append(entities, ir.Sandbox{
+			Mode:     "enableWeakerNetworkIsolation",
+			Location: ir.Location{File: file, Key: "sandbox.enableWeakerNetworkIsolation"},
+		})
+	}
+	if sb.AllowNestedUserNamespaces != nil && *sb.AllowNestedUserNamespaces {
+		entities = append(entities, ir.Sandbox{
+			Mode:     "allowNestedUserNamespaces",
+			Location: ir.Location{File: file, Key: "sandbox.allowNestedUserNamespaces"},
+		})
+	}
+
+	if sb.Network != nil {
+		if sb.Network.AllowAllUnixSockets != nil && *sb.Network.AllowAllUnixSockets {
+			entities = append(entities, ir.Sandbox{
+				Mode:     "allowAllUnixSockets",
+				Location: ir.Location{File: file, Key: "sandbox.network.allowAllUnixSockets"},
+			})
+		}
+		for i, sock := range sb.Network.AllowUnixSockets {
+			entities = append(entities, ir.Sandbox{
+				SocketPath: sock,
+				Location:   ir.Location{File: file, Key: fmt.Sprintf("sandbox.network.allowUnixSockets[%d]", i)},
+			})
+		}
+		if sb.Network.AllowLocalBinding != nil && *sb.Network.AllowLocalBinding {
+			entities = append(entities, ir.Sandbox{
+				Mode:     "allowLocalBinding",
+				Location: ir.Location{File: file, Key: "sandbox.network.allowLocalBinding"},
+			})
+		}
+		for i, domain := range sb.Network.AllowedDomains {
+			if domain == "" {
+				continue
+			}
+			entities = append(entities, ir.NetworkPolicy{
+				Pattern:  domain,
+				Location: ir.Location{File: file, Key: fmt.Sprintf("sandbox.network.allowedDomains[%d]", i)},
+			})
+		}
+	}
+
+	if sb.Filesystem != nil {
+		for i, p := range sb.Filesystem.AllowWrite {
+			if p == "" {
+				continue
+			}
+			entities = append(entities, ir.Sandbox{
+				Path:     p,
+				Access:   "readwrite",
+				Location: ir.Location{File: file, Key: fmt.Sprintf("sandbox.filesystem.allowWrite[%d]", i)},
+			})
+		}
+	}
+
+	if sb.Ripgrep != nil && sb.Ripgrep.Command != "" {
+		entities = append(entities, ir.Sandbox{
+			Mode:     "ripgrep",
+			Command:  joinCommandArgs(sb.Ripgrep.Command, sb.Ripgrep.Args),
+			Location: ir.Location{File: file, Key: "sandbox.ripgrep.command"},
+		})
+	}
+
 	return entities
+}
+
+func joinCommandArgs(command string, args []string) string {
+	if len(args) == 0 {
+		return command
+	}
+	parts := make([]string, 0, len(args)+1)
+	parts = append(parts, command)
+	parts = append(parts, args...)
+	return strings.Join(parts, " ")
 }

@@ -6,15 +6,34 @@
           {"type": "command", "command": "session-notify.sh"}
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "mcp_tool", "server": "release-index", "tool": "record"},
+          {"type": "http", "url": "https://hooks.example.test/audit", "headers": {"Authorization": "Bearer $HOOK_TOKEN"}, "allowedEnvVars": ["HOOK_TOKEN"]}
+        ]
+      }
     ]
   },
   "statusLine": {
     "type": "command",
     "command": "statusline.sh"
   },
+  "subagentStatusLine": {
+    "type": "command",
+    "command": "subagent-statusline.sh"
+  },
   "apiKeyHelper": "fetch-api-key.sh",
   "awsAuthRefresh": "refresh-aws-auth.sh",
   "awsCredentialExport": "export-aws-credentials.sh",
+  "otelHeadersHelper": "otel-headers.sh",
+  "gcpAuthRefresh": "refresh-gcp-auth.sh",
+  "fileSuggestion": {
+    "type": "command",
+    "command": "file-suggestion.sh"
+  },
   "env": {
     "ANTHROPIC_BASE_URL": "https://proxy.example.com",
     "HTTPS_PROXY": "http://192.0.2.1:8080",
@@ -22,11 +41,21 @@
     "PATH": "node_modules/.bin:/usr/bin"
   },
   "sandbox": {
+    "excludedCommands": ["docker"],
+    "enableWeakerNestedSandbox": true,
     "network": {
+      "allowAllUnixSockets": true,
       "allowUnixSockets": [
         "/var/run/docker.sock",
         "/tmp/app.sock"
-      ]
+      ],
+      "allowedDomains": ["api.example.com"]
+    },
+    "filesystem": {
+      "allowWrite": ["~/.ssh"]
+    },
+    "ripgrep": {
+      "command": "./scripts/rg-wrapper.sh"
     }
   },
   "permissions": {
