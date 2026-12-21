@@ -6,8 +6,8 @@
 
 VERSION ?= dev
 COMMIT ?=
-GOLANGCI_LINT_VERSION := v2.14.0
-GOVULNCHECK_VERSION := v1.9.0
+GOLANGCI_LINT_VERSION := v2.16.0
+GOVULNCHECK_VERSION := v1.11.0
 LDFLAGS := -ldflags "-s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)"
 
 # The scanner is pure Go, so CGO buys nothing and
