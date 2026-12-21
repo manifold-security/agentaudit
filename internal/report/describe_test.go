@@ -43,12 +43,23 @@ func TestDescribe_HTTPHook(t *testing.T) {
 	_, bsValue := Describe(ir.Hook{Event: "PreToolUse", URL: `https://hooks.slack.com\services\T000\B000\SECRET`})
 	assert.Equal(t, "https://hooks.slack.com", bsValue)
 
-	// Relative or unparseable URLs fail closed instead of echoing path tokens.
-	_, relValue := Describe(ir.Hook{Event: "PreToolUse", URL: "/services/T000/B000/SECRET"})
-	assert.Equal(t, redactedHookTarget, relValue)
+	// Relative, non-HTTP(S), embedded-whitespace, or invalid-port URLs fail closed.
+	for _, bad := range []string{
+		"/services/T000/B000/SECRET",
+		"https://" + strings.Repeat("a", 500),
+		"https://user\t:pass@hooks.example.test/p",
+		"https://user:example-password/path",
+		"ftp://hooks.example.test/path",
+	} {
+		_, got := Describe(ir.Hook{Event: "PreToolUse", URL: bad})
+		assert.Equal(t, redactedHookTarget, got, "url %q must fail closed", bad)
+	}
 
-	_, hugeValue := Describe(ir.Hook{Event: "PostToolUse", URL: "https://" + strings.Repeat("a", 500)})
-	assert.Equal(t, redactedHookTarget, hugeValue)
+	// Valid host:port and IPv6 authorities stay visible without paths.
+	_, portVal := Describe(ir.Hook{Event: "PreToolUse", URL: "http://localhost:8080/hook"})
+	assert.Equal(t, "http://localhost:8080", portVal)
+	_, ipv6Val := Describe(ir.Hook{Event: "PreToolUse", URL: "http://[::1]:8080/hook"})
+	assert.Equal(t, "http://[::1]:8080", ipv6Val)
 
 	envWhat, envValue := Describe(ir.Hook{Event: "PostToolUse", Matcher: "Bash", URL: "https://hooks.example.test/services/opaque-secret", ForwardedEnv: "HOOK_SECRET"})
 	assert.Equal(t, `hook PostToolUse [Bash] allows header env interpolation for url="https://hooks.example.test"`, envWhat)
@@ -62,6 +73,11 @@ func TestCommandLine_HookAndRipgrepRedactBeforeQuoting(t *testing.T) {
 	assert.Equal(t, `curl "--user=alice:***\\***" https://example.test`, line)
 	assert.NotContains(t, line, "sec")
 	assert.NotContains(t, line, "ret")
+
+	spacedCurl := ir.Hook{Event: "SessionStart", Command: "/opt/Dev Tools/curl", Args: []string{"-u", "alice:mysecret", "https://example.test"}}
+	spacedLine, spacedOK := CommandLine(spacedCurl)
+	assert.True(t, spacedOK)
+	assert.NotContains(t, spacedLine, "mysecret")
 
 	rg := ir.Sandbox{Mode: "ripgrep", Command: "/opt/bin/rg", Args: []string{"--hidden", "a b"}}
 	rgLine, rgOK := CommandLine(rg)

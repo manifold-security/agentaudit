@@ -338,30 +338,38 @@ const (
 	redactedHookTarget = "<redacted-url>"
 )
 
-// hookDestination reduces an HTTP webhook URL to scheme://host so credentials
-// carried in userinfo, opaque webhook path segments (e.g. Slack/Discord),
-// backslash-separated WHATWG paths, or query parameters are never disclosed in
-// a report. Fails closed to redactedHookTarget whenever no trustworthy
-// authority can be extracted. Written with pure string operations so
-// internal/report keeps its zero-net/* OS isolation guarantee.
+// hookDestination reduces an HTTP(S) webhook URL to scheme://host[:port] so
+// credentials carried in userinfo, opaque webhook path segments (e.g.
+// Slack/Discord), backslash-separated WHATWG paths, embedded whitespace, or
+// query parameters are never disclosed in a report. Fails closed to
+// redactedHookTarget whenever no trustworthy HTTP(S) authority can be
+// extracted. Written with pure string operations so internal/report keeps its
+// zero-net/* OS isolation guarantee.
 func hookDestination(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	idx := strings.Index(trimmed, "://")
 	if idx <= 0 {
 		return redactedHookTarget
 	}
-	scheme := trimmed[:idx]
-	if !isURLScheme(scheme) {
+	scheme := strings.ToLower(trimmed[:idx])
+	if scheme != "http" && scheme != "https" {
 		return redactedHookTarget
 	}
 	authority := trimmed[idx+3:]
-	if end := strings.IndexAny(authority, `/\?#`+" \t\r\n"); end >= 0 {
+	if end := strings.IndexAny(authority, `/\?#`); end >= 0 {
 		authority = authority[:end]
+	}
+	// Reject embedded whitespace/control chars before stripping userinfo so
+	// WHATWG tab/newline stripping cannot expose a credential prefix as host.
+	for i := 0; i < len(authority); i++ {
+		if authority[i] <= 0x20 || authority[i] == 0x7f {
+			return redactedHookTarget
+		}
 	}
 	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
 		authority = authority[at+1:]
 	}
-	if authority == "" || !isValidAuthority(authority) {
+	if authority == "" || !isValidHostPort(authority) {
 		return redactedHookTarget
 	}
 	dest := scheme + "://" + authority
@@ -371,36 +379,60 @@ func hookDestination(raw string) string {
 	return dest
 }
 
-func isValidAuthority(s string) bool {
+func isValidHostPort(s string) bool {
 	if s == "" {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		ok := ('a' <= c && c <= 'z') ||
-			('A' <= c && c <= 'Z') ||
-			('0' <= c && c <= '9') ||
-			c == '.' || c == '-' || c == ':' || c == '[' || c == ']'
-		if !ok {
+	var host, port string
+	if s[0] == '[' {
+		closeIdx := strings.IndexByte(s, ']')
+		if closeIdx <= 1 {
 			return false
+		}
+		host = s[1:closeIdx]
+		for i := 0; i < len(host); i++ {
+			c := host[i]
+			hex := ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
+			if !hex && c != ':' && c != '.' {
+				return false
+			}
+		}
+		rest := s[closeIdx+1:]
+		if rest == "" {
+			return true
+		}
+		if rest[0] != ':' {
+			return false
+		}
+		port = rest[1:]
+	} else {
+		var hasPort bool
+		host, port, hasPort = strings.Cut(s, ":")
+		if host == "" {
+			return false
+		}
+		for i := 0; i < len(host); i++ {
+			c := host[i]
+			ok := ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') || c == '.' || c == '-'
+			if !ok {
+				return false
+			}
+		}
+		if !hasPort {
+			return true
 		}
 	}
-	return true
-}
-
-func isURLScheme(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		letter := ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
-		digit := '0' <= c && c <= '9'
-		if i == 0 && !letter {
-			return false
-		}
-		if !letter && !digit && c != '+' && c != '-' && c != '.' {
-			return false
-		}
+	if len(port) == 0 || len(port) > 5 {
+		return false
 	}
-	return len(s) > 0
+	n := 0
+	for i := 0; i < len(port); i++ {
+		if port[i] < '0' || port[i] > '9' {
+			return false
+		}
+		n = n*10 + int(port[i]-'0')
+	}
+	return n >= 1 && n <= 65535
 }
 
 func hookLine(h ir.Hook) string {

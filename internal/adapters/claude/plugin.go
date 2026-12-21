@@ -526,7 +526,7 @@ type rawHookGroup struct {
 // inline shape; a top-level "hooks" key selects the wrapper. Handlers decode
 // individually so one malformed handler warns without discarding valid
 // siblings, while key-case collisions still refuse the document cleanly.
-func hooksFromDoc(doc pluginDoc) (map[string][]hookGroup, []adapter.Warning) {
+func hooksFromDoc(doc pluginDoc, room int) (map[string][]hookGroup, []adapter.Warning) {
 	var probe hooksWrapperProbe
 	if err := jsonconf.Unmarshal(doc.Data, &probe); err != nil {
 		return nil, []adapter.Warning{{File: doc.File, Err: err}}
@@ -549,6 +549,17 @@ func hooksFromDoc(doc pluginDoc) (map[string][]hookGroup, []adapter.Warning) {
 	sort.Strings(events)
 
 	var warnings []adapter.Warning
+	faults := keyFaults{room: room}
+	recordWarn := func(format func() string) {
+		faults.count++
+		if faults.full() {
+			return
+		}
+		msg := format()
+		faults.text += len(msg)
+		warnings = append(warnings, adapter.Warning{File: doc.File, Err: errors.New(msg)})
+	}
+
 	hooks := make(map[string][]hookGroup, len(rawMap))
 	for _, event := range events {
 		eventPrefix := event
@@ -563,7 +574,7 @@ func hooksFromDoc(doc pluginDoc) (map[string][]hookGroup, []adapter.Warning) {
 				if jsonconf.IsKeyCase(err) {
 					return nil, []adapter.Warning{{File: doc.File, Err: err}}
 				}
-				warnings = append(warnings, adapter.Warning{File: doc.File, Err: fmt.Errorf("%s: %w", groupPath, err)})
+				recordWarn(func() string { return fmt.Sprintf("%s: %v", groupPath, err) })
 				groups = append(groups, hookGroup{})
 				continue
 			}
@@ -575,7 +586,7 @@ func hooksFromDoc(doc pluginDoc) (map[string][]hookGroup, []adapter.Warning) {
 					if jsonconf.IsKeyCase(err) {
 						return nil, []adapter.Warning{{File: doc.File, Err: err}}
 					}
-					warnings = append(warnings, adapter.Warning{File: doc.File, Err: fmt.Errorf("%s: %w", cmdPath, err)})
+					recordWarn(func() string { return fmt.Sprintf("%s: %v", cmdPath, err) })
 					cmds = append(cmds, hookCmd{skipped: true})
 					continue
 				}
@@ -585,25 +596,32 @@ func hooksFromDoc(doc pluginDoc) (map[string][]hookGroup, []adapter.Warning) {
 		}
 		hooks[event] = groups
 	}
+	if faults.count > len(warnings) {
+		warnings = append(warnings, adapter.Warning{
+			File: doc.File,
+			Err:  limits.Faults(faults.count-len(warnings), errors.New("additional malformed hook entries omitted")),
+		})
+	}
 	return hooks, warnings
 }
 
 // expandHookEntities mutates in place, safe on a freshly allocated slice.
-// Distinct URLs are expanded and fingerprinted once per document so an HTTP
-// hook with many allowedEnvVars entries does not reallocate per variable.
+// Reuses one replacer per document and caches distinct expanded URLs so an
+// HTTP hook with many allowedEnvVars or exec-form args does not reallocate.
 func expandHookEntities(entities []ir.Entity, v dirVars) []ir.Entity {
 	type expandedURL struct {
 		url    string
 		digest string
 	}
+	replacer := dirVarsReplacer(v)
 	expandedURLs := map[string]expandedURL{}
 	for i, e := range entities {
 		h := e.(ir.Hook)
-		h.Command = expandDirVars(h.Command, v)
+		h.Command = replacer.Replace(h.Command)
 		if len(h.Args) > 0 {
 			args := make([]string, len(h.Args))
 			for j, a := range h.Args {
-				args[j] = expandDirVars(a, v)
+				args[j] = replacer.Replace(a)
 			}
 			h.Args = args
 		}
@@ -612,7 +630,7 @@ func expandHookEntities(entities []ir.Entity, v dirVars) []ir.Entity {
 				h.URL = cached.url
 				h.URLDigest = cached.digest
 			} else {
-				exp := expandDirVars(h.URL, v)
+				exp := replacer.Replace(h.URL)
 				entry := expandedURL{url: exp, digest: urlFingerprint(exp)}
 				expandedURLs[h.URL] = entry
 				h.URL = entry.url
@@ -628,6 +646,7 @@ func expandHookEntities(entities []ir.Entity, v dirVars) []ir.Entity {
 // pluginMCPEntities: hooks/hooks.json has no project-root counterpart.
 func pluginHookEntities(fsys fs.FS, root, manifestFile string, raw json.RawMessage) ([]ir.Entity, []adapter.Warning) {
 	v := dirVars{PluginRoot: root}
+	budget := limits.Of(fsys)
 
 	var entities []ir.Entity
 	var warnings []adapter.Warning
@@ -637,9 +656,9 @@ func pluginHookEntities(fsys fs.FS, root, manifestFile string, raw json.RawMessa
 	if warning != nil {
 		warnings = append(warnings, *warning)
 	} else if doc != nil {
-		hooks, hw := hooksFromDoc(*doc)
+		hooks, hw := hooksFromDoc(*doc, budget.Room())
 		hookEnts, hookWarnings := hookEntities(hooks, doc.File)
-		found, kept := limits.Of(fsys).Admit(doc.File, expandHookEntities(hookEnts, v), append(hw, hookWarnings...))
+		found, kept := budget.Admit(doc.File, expandHookEntities(hookEnts, v), append(hw, hookWarnings...))
 		entities = append(entities, found...)
 		warnings = append(warnings, kept...)
 	}
@@ -647,9 +666,9 @@ func pluginHookEntities(fsys fs.FS, root, manifestFile string, raw json.RawMessa
 	docs, docWarnings := pluginDocs(fsys, root, manifestFile, "hooks", raw)
 	warnings = append(warnings, docWarnings...)
 	for _, doc := range docs {
-		hooks, hw := hooksFromDoc(doc)
+		hooks, hw := hooksFromDoc(doc, budget.Room())
 		hookEnts, hookWarnings := hookEntities(hooks, doc.File)
-		found, kept := limits.Of(fsys).Admit(doc.File, expandHookEntities(hookEnts, v), append(hw, hookWarnings...))
+		found, kept := budget.Admit(doc.File, expandHookEntities(hookEnts, v), append(hw, hookWarnings...))
 		entities = append(entities, found...)
 		warnings = append(warnings, kept...)
 	}

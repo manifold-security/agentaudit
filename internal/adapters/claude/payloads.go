@@ -236,6 +236,10 @@ type dirVars struct {
 // outside the scanned tree, so expanding it would fabricate a path. Pinned by
 // TestExpandDirVarsLeavesPluginDataLiteral.
 func expandDirVars(text string, v dirVars) string {
+	return dirVarsReplacer(v).Replace(text)
+}
+
+func dirVarsReplacer(v dirVars) *strings.Replacer {
 	// The trailing-slash pair must precede the bare one wherever the
 	// replacement collapses to the empty string: strings.NewReplacer resolves
 	// an ambiguous same-position match in argument order, turning
@@ -257,7 +261,7 @@ func expandDirVars(text string, v dirVars) string {
 	if v.PluginRoot != "" {
 		pairs = append(pairs, pluginRootPairs(v.PluginRoot)...)
 	}
-	return strings.NewReplacer(pairs...).Replace(text)
+	return strings.NewReplacer(pairs...)
 }
 
 // pluginRootPairs collapses the trailing-slash form for a "." root, so
