@@ -1,6 +1,10 @@
 package ir
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
 
 func TestIdentityHelper(t *testing.T) {
 	tests := []struct {
@@ -15,10 +19,7 @@ func TestIdentityHelper(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := identity(tt.kind, tt.fields...)
-			if got != tt.want {
-				t.Fatalf("identity(%q, %v) = %q, want %q", tt.kind, tt.fields, got, tt.want)
-			}
+			assert.Equal(t, tt.want, identity(tt.kind, tt.fields...))
 		})
 	}
 }
@@ -29,15 +30,11 @@ func TestIdentityHelper(t *testing.T) {
 func TestIdentityStableAcrossLocation(t *testing.T) {
 	h1 := Hook{Event: "PreToolUse", Matcher: "Bash", Command: "echo hi", Location: Location{File: "a.json", Key: "hooks[0]"}}
 	h2 := Hook{Event: "PreToolUse", Matcher: "Bash", Command: "echo hi", Location: Location{File: "b.json", Key: "hooks[3]"}}
-	if h1.Identity() != h2.Identity() {
-		t.Fatalf("Identity() differs across Location: %q vs %q", h1.Identity(), h2.Identity())
-	}
+	assert.Equal(t, h1.Identity(), h2.Identity())
 
 	p1 := Plugin{Name: "git-helper", Version: "1.0.0", Location: Location{File: "plugins.json", Key: "plugins[0]"}}
 	p2 := Plugin{Name: "git-helper", Version: "2.0.0", Location: Location{File: "other.json", Key: "plugins[1]"}}
-	if p1.Identity() != p2.Identity() {
-		t.Fatalf("Plugin Identity() differs across Location/Version: %q vs %q", p1.Identity(), p2.Identity())
-	}
+	assert.Equal(t, p1.Identity(), p2.Identity())
 }
 
 func TestIdentityUniquenessPerKeyField(t *testing.T) {
@@ -121,9 +118,7 @@ func TestIdentityUniquenessPerKeyField(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			baseID := tt.baseline.Identity()
 			for i, variant := range tt.variants {
-				if variant.Identity() == baseID {
-					t.Fatalf("variant %d: Identity() == baseline %q, want distinct", i, baseID)
-				}
+				assert.NotEqual(t, baseID, variant.Identity(), "variant %d should have distinct identity", i)
 			}
 		})
 	}
@@ -134,41 +129,39 @@ func TestIdentityUniquenessPerKeyField(t *testing.T) {
 func TestNonKeyFieldsExcludedFromIdentity(t *testing.T) {
 	s1 := Subagent{Name: "reviewer", PermissionMode: "default", Tools: []string{"Bash"}}
 	s2 := Subagent{Name: "reviewer", PermissionMode: "acceptEdits", Tools: []string{"Write", "Read"}}
-	if s1.Identity() != s2.Identity() {
-		t.Fatalf("Subagent Identity() differs by non-key fields: %q vs %q", s1.Identity(), s2.Identity())
-	}
+	assert.Equal(t, s1.Identity(), s2.Identity())
 
 	h1 := Hook{Event: "PreToolUse", Matcher: "Bash", MCPServer: "release", MCPTool: "publish"}
 	h2 := Hook{Event: "PreToolUse", Matcher: "Bash", MCPServer: "audit", MCPTool: "record"}
-	if h1.Identity() != h2.Identity() {
-		t.Fatalf("Hook Identity() differs by the MCP tool it calls: %q vs %q", h1.Identity(), h2.Identity())
-	}
+	assert.Equal(t, h1.Identity(), h2.Identity())
+
+	// HTTP hooks distinguish destination URL and ForwardedEnv so changing an
+	// endpoint or variable produces a distinct finding ID.
+	h3 := Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://a.example/hook"}
+	h4 := Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://b.example/hook"}
+	h5 := Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://a.example/hook", ForwardedEnv: "TOKEN_A"}
+	h6 := Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://a.example/hook", ForwardedEnv: "TOKEN_B"}
+	assert.NotEqual(t, h3.Identity(), h4.Identity())
+	assert.NotEqual(t, h3.Identity(), h5.Identity())
+	assert.NotEqual(t, h5.Identity(), h6.Identity())
 
 	m1 := MCPServer{Name: "docs", Transport: TransportHTTP, URL: "https://a", HeadersHelper: "./headers.sh"}
 	m2 := MCPServer{Name: "docs", Transport: TransportHTTP, URL: "https://a", ForwardedEnv: "DOCS_TOKEN"}
-	if m1.Identity() != m2.Identity() {
-		t.Fatalf("MCPServer Identity() differs by what the server receives: %q vs %q", m1.Identity(), m2.Identity())
-	}
+	assert.Equal(t, m1.Identity(), m2.Identity())
 
 	p1 := Plugin{Name: "git-helper", Version: "1.0.0", Source: "manifest"}
 	p2 := Plugin{Name: "git-helper", Version: "2.5.1", Source: "settings"}
-	if p1.Identity() != p2.Identity() {
-		t.Fatalf("Plugin Identity() differs by Version or Source: %q vs %q", p1.Identity(), p2.Identity())
-	}
+	assert.Equal(t, p1.Identity(), p2.Identity())
 
 	pm1 := PermissionMode{Mode: "never", Source: "approval_policy"}
 	pm2 := PermissionMode{Mode: "never", Source: "default_permissions"}
-	if pm1.Identity() != pm2.Identity() {
-		t.Fatalf("PermissionMode Identity() differs by the key that declared it: %q vs %q", pm1.Identity(), pm2.Identity())
-	}
+	assert.Equal(t, pm1.Identity(), pm2.Identity())
 }
 
 func TestSandboxFansOutPerSocketPath(t *testing.T) {
 	a := Sandbox{SocketPath: "/tmp/one.sock"}
 	b := Sandbox{SocketPath: "/tmp/two.sock"}
-	if a.Identity() == b.Identity() {
-		t.Fatalf("distinct SocketPath values produced the same identity: %q", a.Identity())
-	}
+	assert.NotEqual(t, a.Identity(), b.Identity())
 }
 
 // A grant keyed on one field must not collide with a grant keyed on
@@ -179,6 +172,10 @@ func TestSandboxIdentityDistinguishesEveryGrantForm(t *testing.T) {
 		{SocketPath: "/tmp/one.sock"},
 		{SocketPath: "mode"},
 		{Mode: "insecure_none"},
+		{Mode: "allowAllUnixSockets"},
+		{Command: "docker"},
+		{Command: "git"},
+		{Mode: "ripgrep", Command: "docker"},
 		{Path: "/etc", Access: "readonly"},
 		{Path: "/etc", Access: "readwrite"},
 		{Path: "/var", Access: "readonly"},
@@ -187,9 +184,8 @@ func TestSandboxIdentityDistinguishesEveryGrantForm(t *testing.T) {
 	seen := map[string]int{}
 	for i, grant := range grants {
 		id := grant.Identity()
-		if prev, dup := seen[id]; dup {
-			t.Errorf("grants %d and %d share identity %q", prev, i, id)
-		}
+		prev, dup := seen[id]
+		assert.False(t, dup, "grants %d and %d share identity %q", prev, i, id)
 		seen[id] = i
 	}
 }
@@ -199,9 +195,7 @@ func TestSandboxIdentityDistinguishesEveryGrantForm(t *testing.T) {
 // them.
 func TestSandboxSocketIdentityIsKeyedOnTheSocketPathAlone(t *testing.T) {
 	got := Sandbox{SocketPath: "/tmp/agent.sock"}.Identity()
-	if want := identity(KindSandbox, "/tmp/agent.sock"); got != want {
-		t.Fatalf("Identity() = %q, want %q", got, want)
-	}
+	assert.Equal(t, identity(KindSandbox, "/tmp/agent.sock"), got)
 }
 
 // A fallback action and a pattern are separate egress grants, and two
@@ -217,9 +211,8 @@ func TestNetworkPolicyIdentityDistinguishesEveryGrant(t *testing.T) {
 	seen := map[string]int{}
 	for i, grant := range grants {
 		id := grant.Identity()
-		if prev, dup := seen[id]; dup {
-			t.Errorf("grants %d and %d share identity %q", prev, i, id)
-		}
+		prev, dup := seen[id]
+		assert.False(t, dup, "grants %d and %d share identity %q", prev, i, id)
 		seen[id] = i
 	}
 }
@@ -240,9 +233,8 @@ func TestToolPermissionIdentityDistinguishesEveryGrant(t *testing.T) {
 	seen := map[string]int{}
 	for i, grant := range grants {
 		id := grant.Identity()
-		if prev, dup := seen[id]; dup {
-			t.Errorf("grants %d and %d share identity %q", prev, i, id)
-		}
+		prev, dup := seen[id]
+		assert.False(t, dup, "grants %d and %d share identity %q", prev, i, id)
 		seen[id] = i
 	}
 }

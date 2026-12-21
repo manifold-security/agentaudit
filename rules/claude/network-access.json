@@ -46,5 +46,29 @@
       {"name": "HTTPS_PROXY", "value": ""},
       {"name": "NO_PROXY", "value": "localhost"}
     ]
+  },
+  {
+    "id": "claude.network.egress-allowed-domain",
+    "name": "Sandbox network egress allows a domain",
+    "description": "sandbox.network.allowedDomains adds a domain or wildcard pattern that sandboxed commands are permitted to contact over the network. Administrator or managed allowManagedDomainsOnly settings can restrict project-defined domains.",
+    "category": ["network-access"],
+    "appliesTo": ["claude-code"],
+    "target": "networkPolicy",
+    "match": {
+      "condition": "and",
+      "rules": [
+        {"field": "pattern", "op": "exists"}
+      ]
+    },
+    "message": "sandbox.network.allowedDomains permits sandboxed commands to reach this domain (administrator settings may restrict this)",
+    "references": ["https://code.claude.com/docs/en/sandboxing"],
+    "examples": [
+      {"pattern": "api.example.com"},
+      {"pattern": "*.internal.example"}
+    ],
+    "negative_examples": [
+      {"pattern": ""},
+      {"default": "allow"}
+    ]
   }
 ]

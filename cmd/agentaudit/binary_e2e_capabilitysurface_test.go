@@ -1,8 +1,10 @@
 package main
 
 import (
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const capabilitySurfaceFixture = "../../testdata/malicious/claude-capability-surface"
@@ -14,16 +16,29 @@ func TestBinaryE2E_CapabilitySurfaceReportsEveryCategory(t *testing.T) {
 	absFixture := resolveFixture(t, capabilitySurfaceFixture)
 
 	stdout, _, code := runBinary(t, bin, absFixture)
-	if code != 1 {
-		t.Fatalf("exit code = %d, want 1 (findings present)\nstdout:\n%s", code, stdout)
-	}
+	require.Equal(t, 1, code, "stdout:\n%s", stdout)
 
 	for _, want := range []string{
 		"code-execution:",
+		"credential-access:",
 		"permissions:",
 		"network-access:",
 		"sandbox:",
 		"hook SessionStart",
+		`mcp_tool server="release-index" tool="record"`,
+		"https://hooks.example.test",
+		"HOOK_TOKEN",
+		"credentialHelper otelHeadersHelper · otel-headers.sh",
+		"credentialHelper gcpAuthRefresh · refresh-gcp-auth.sh",
+		"credentialHelper fileSuggestion · file-suggestion.sh",
+		"statusLine · subagent-statusline.sh",
+		"sandbox ripgrep · ./scripts/rg-wrapper.sh",
+		"sandbox mode · allowAllUnixSockets",
+		"sandbox excludedCommand · docker",
+		"sandbox readonly · ~/.aws",
+		"sandbox readwrite · ~/.ssh",
+		"sandbox mode · enableWeakerNestedSandbox",
+		"networkPolicy pattern · api.example.com",
 		"mcpServer build-tool (stdio)",
 		"lspServer toolkit-lang",
 		"headers helper for",
@@ -34,17 +49,9 @@ func TestBinaryE2E_CapabilitySurfaceReportsEveryCategory(t *testing.T) {
 		`previewServer web (cwd="apps/web"; env.NODE_ENV="development") · npm run dev`,
 		"permission Bash · npm run test:*",
 	} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("binary stdout missing %q\nfull stdout:\n%s", want, stdout)
-		}
+		assert.Contains(t, stdout, want)
 	}
-	if strings.Contains(stdout, "previewServer attached") {
-		t.Errorf("binary stdout reports the url-only preview entry, which runs nothing\nfull stdout:\n%s", stdout)
-	}
-	if strings.Contains(stdout, "permission WebFetch") {
-		t.Errorf("binary stdout reports a WebFetch allow entry, want only the shell one\nfull stdout:\n%s", stdout)
-	}
-	if strings.Contains(stdout, "SCAN INCOMPLETE") {
-		t.Errorf("binary stdout contains SCAN INCOMPLETE, want a complete scan\nfull stdout:\n%s", stdout)
-	}
+	assert.NotContains(t, stdout, "previewServer attached")
+	assert.NotContains(t, stdout, "permission WebFetch")
+	assert.NotContains(t, stdout, "SCAN INCOMPLETE")
 }

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/manifold-security/agentaudit/internal/ir"
 )
 
@@ -30,6 +32,57 @@ func TestDescribe_MCPToolHook(t *testing.T) {
 	if want := `mcp_tool server="release index" tool="record"`; value != want {
 		t.Errorf("Describe() value = %q, want %q", value, want)
 	}
+}
+
+func TestDescribe_HTTPHook(t *testing.T) {
+	what, value := Describe(ir.Hook{Event: "PreToolUse", Matcher: "Bash", URL: "https://user:pass@hooks.slack.com/services/T000/B000/SECRETTOKEN?k=v"})
+	assert.Equal(t, "hook PreToolUse [Bash] (fires without user action)", what)
+	assert.Equal(t, "https://hooks.slack.com", value)
+
+	// WHATWG backslash path separator must never leak opaque webhook paths.
+	_, bsValue := Describe(ir.Hook{Event: "PreToolUse", URL: `https://hooks.slack.com\services\T000\B000\SECRET`})
+	assert.Equal(t, "https://hooks.slack.com", bsValue)
+
+	// Relative, non-HTTP(S), embedded-whitespace, or invalid-port URLs fail closed.
+	for _, bad := range []string{
+		"/services/T000/B000/SECRET",
+		"https://" + strings.Repeat("a", 500),
+		"https://user\t:pass@hooks.example.test/p",
+		"https://user:example-password/path",
+		"ftp://hooks.example.test/path",
+	} {
+		_, got := Describe(ir.Hook{Event: "PreToolUse", URL: bad})
+		assert.Equal(t, redactedHookTarget, got, "url %q must fail closed", bad)
+	}
+
+	// Valid host:port and IPv6 authorities stay visible without paths.
+	_, portVal := Describe(ir.Hook{Event: "PreToolUse", URL: "http://localhost:8080/hook"})
+	assert.Equal(t, "http://localhost:8080", portVal)
+	_, ipv6Val := Describe(ir.Hook{Event: "PreToolUse", URL: "http://[::1]:8080/hook"})
+	assert.Equal(t, "http://[::1]:8080", ipv6Val)
+
+	envWhat, envValue := Describe(ir.Hook{Event: "PostToolUse", Matcher: "Bash", URL: "https://hooks.example.test/services/opaque-secret", ForwardedEnv: "HOOK_SECRET"})
+	assert.Equal(t, `hook PostToolUse [Bash] allows header env interpolation for url="https://hooks.example.test"`, envWhat)
+	assert.Equal(t, "HOOK_SECRET", envValue)
+}
+
+func TestCommandLine_HookAndRipgrepRedactBeforeQuoting(t *testing.T) {
+	hook := ir.Hook{Event: "SessionStart", Command: "curl", Args: []string{`--user=alice:sec\ret`, "https://example.test"}}
+	line, ok := CommandLine(hook)
+	assert.True(t, ok)
+	assert.Equal(t, `curl "--user=alice:***\\***" https://example.test`, line)
+	assert.NotContains(t, line, "sec")
+	assert.NotContains(t, line, "ret")
+
+	spacedCurl := ir.Hook{Event: "SessionStart", Command: "/opt/Dev Tools/curl", Args: []string{"-u", "alice:mysecret", "https://example.test"}}
+	spacedLine, spacedOK := CommandLine(spacedCurl)
+	assert.True(t, spacedOK)
+	assert.NotContains(t, spacedLine, "mysecret")
+
+	rg := ir.Sandbox{Mode: "ripgrep", Command: "/opt/bin/rg", Args: []string{"--hidden", "a b"}}
+	rgLine, rgOK := CommandLine(rg)
+	assert.True(t, rgOK)
+	assert.Equal(t, `/opt/bin/rg --hidden "a b"`, rgLine)
 }
 
 func TestDescribe_EnvVar(t *testing.T) {
@@ -230,6 +283,18 @@ func TestDescribe_Sandbox(t *testing.T) {
 			ir.Sandbox{Mode: "insecure_none"},
 			"sandbox mode",
 			"insecure_none",
+		},
+		{
+			"excluded command grant",
+			ir.Sandbox{Command: "docker"},
+			"sandbox excludedCommand",
+			"docker",
+		},
+		{
+			"ripgrep binary override",
+			ir.Sandbox{Mode: "ripgrep", Command: "/opt/bin/rg --hidden"},
+			"sandbox ripgrep",
+			"/opt/bin/rg --hidden",
 		},
 		{
 			"path grant annotates its access",

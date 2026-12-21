@@ -27,7 +27,10 @@
       {"socketPath": "/tmp/ssh-XXXXXXXXXX/agent.1234"}
     ],
     "negative_examples": [
-      {"socketPath": "/tmp/app.sock"}
+      {"socketPath": "/tmp/app.sock"},
+      {"mode": "allowAllUnixSockets"},
+      {"command": "docker"},
+      {"path": "~/.ssh", "access": "readwrite"}
     ]
   },
   {
@@ -40,6 +43,7 @@
     "match": {
       "condition": "and",
       "rules": [
+        {"field": "socketPath", "op": "exists"},
         {"field": "socketPath", "op": "notIn", "value": [
           "/var/run/docker.sock",
           "/run/docker.sock",
@@ -58,7 +62,10 @@
     ],
     "negative_examples": [
       {"socketPath": "/var/run/docker.sock"},
-      {"socketPath": "/tmp/ssh-XXXXXXXXXX/agent.1234"}
+      {"socketPath": "/tmp/ssh-XXXXXXXXXX/agent.1234"},
+      {"mode": "allowAllUnixSockets"},
+      {"command": "docker"},
+      {"path": "~/.ssh", "access": "readwrite"}
     ]
   }
 ]

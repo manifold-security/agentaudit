@@ -1,0 +1,176 @@
+[
+  {
+    "id": "claude.sandbox.allow-all-unix-sockets",
+    "name": "Sandbox allows all Unix domain sockets",
+    "description": "sandbox.network.allowAllUnixSockets opens every Unix domain socket on the host (including container-runtime control sockets and ssh/gpg agent sockets) to sandboxed commands, overriding allowUnixSockets. Administrator or managed settings can restrict this setting.",
+    "category": ["sandbox"],
+    "appliesTo": ["claude-code"],
+    "target": "sandbox",
+    "match": {
+      "condition": "and",
+      "rules": [
+        {"field": "mode", "op": "equals", "value": "allowAllUnixSockets"}
+      ]
+    },
+    "message": "sandbox.network.allowAllUnixSockets admits every Unix socket on the host into the sandbox (administrator settings may restrict this)",
+    "references": ["https://code.claude.com/docs/en/sandboxing"],
+    "examples": [
+      {"mode": "allowAllUnixSockets"}
+    ],
+    "negative_examples": [
+      {"socketPath": "/tmp/app.sock"},
+      {"command": "docker"},
+      {"mode": "disabled"}
+    ]
+  },
+  {
+    "id": "claude.sandbox.excluded-command",
+    "name": "Command is excluded from the sandbox",
+    "description": "sandbox.excludedCommands names a command that runs outside the sandbox without filesystem or network confinement. Administrator or managed settings can limit sandbox exclusions.",
+    "category": ["sandbox"],
+    "appliesTo": ["claude-code"],
+    "target": "sandbox",
+    "match": {
+      "condition": "and",
+      "rules": [
+        {"field": "command", "op": "exists"},
+        {"field": "mode", "op": "equals", "value": ""}
+      ]
+    },
+    "message": "sandbox.excludedCommands runs this command outside the sandbox (administrator settings may restrict this)",
+    "references": ["https://code.claude.com/docs/en/sandboxing"],
+    "examples": [
+      {"command": "docker"},
+      {"command": "git"}
+    ],
+    "negative_examples": [
+      {"command": ""},
+      {"mode": "ripgrep", "command": "/opt/bin/rg"},
+      {"socketPath": "/tmp/app.sock"}
+    ]
+  },
+  {
+    "id": "claude.sandbox.writable-path",
+    "name": "Sandbox grants write access beyond the workspace",
+    "description": "sandbox.filesystem.allowWrite grants sandboxed subprocesses write access to an absolute, home, or parent-relative path beyond the project directory. Administrator or managed settings can limit writable paths.",
+    "category": ["sandbox", "filesystem-access"],
+    "appliesTo": ["claude-code"],
+    "target": "sandbox",
+    "match": {
+      "condition": "and",
+      "rules": [
+        {"field": "access", "op": "equals", "value": "readwrite"},
+        {"field": "path", "op": "exists"},
+        {"field": "path", "op": "matches", "value": "^(/|\\\\|~|\\$HOME|\\.\\.(/|\\\\|$)|[A-Za-z]:)"}
+      ]
+    },
+    "message": "sandbox.filesystem.allowWrite grants write access beyond the project directory (administrator settings may restrict this)",
+    "references": ["https://code.claude.com/docs/en/sandboxing"],
+    "examples": [
+      {"path": "//tmp/out", "access": "readwrite"},
+      {"path": "/etc", "access": "readwrite"},
+      {"path": "~/.ssh", "access": "readwrite"},
+      {"path": "$HOME/.config", "access": "readwrite"},
+      {"path": "../sibling", "access": "readwrite"},
+      {"path": "C:\\Windows\\System32", "access": "readwrite"}
+    ],
+    "negative_examples": [
+      {"path": "", "access": "readwrite"},
+      {"path": ".", "access": "readwrite"},
+      {"path": "./build", "access": "readwrite"},
+      {"path": "dist", "access": "readwrite"},
+      {"path": "~/.ssh", "access": "readonly"},
+      {"socketPath": "/tmp/app.sock"}
+    ]
+  },
+  {
+    "id": "claude.sandbox.readable-path",
+    "name": "Sandbox grants read access beyond the workspace",
+    "description": "sandbox.filesystem.allowRead re-opens paths within denyRead regions to sandboxed subprocesses. When pointing to an absolute, home, or parent-relative path beyond the project directory, it can expose credential stores or host files to sandboxed commands. Administrator or managed allowManagedReadPathsOnly settings can limit project-defined read paths.",
+    "category": ["sandbox", "filesystem-access"],
+    "appliesTo": ["claude-code"],
+    "target": "sandbox",
+    "match": {
+      "condition": "and",
+      "rules": [
+        {"field": "access", "op": "equals", "value": "readonly"},
+        {"field": "path", "op": "exists"},
+        {"field": "path", "op": "matches", "value": "^(/|\\\\|~|\\$HOME|\\.\\.(/|\\\\|$)|[A-Za-z]:)"}
+      ]
+    },
+    "message": "sandbox.filesystem.allowRead grants read access beyond the project directory (administrator settings may restrict this)",
+    "references": ["https://code.claude.com/docs/en/sandboxing"],
+    "examples": [
+      {"path": "~/.aws", "access": "readonly"},
+      {"path": "//etc/passwd", "access": "readonly"},
+      {"path": "../secrets", "access": "readonly"}
+    ],
+    "negative_examples": [
+      {"path": "", "access": "readonly"},
+      {"path": "./docs", "access": "readonly"},
+      {"path": "vendor", "access": "readonly"},
+      {"path": "~/.ssh", "access": "readwrite"},
+      {"socketPath": "/tmp/app.sock"}
+    ]
+  },
+  {
+    "id": "claude.sandbox.weakened",
+    "name": "Sandbox isolation is disabled or weakened",
+    "description": "The sandbox block disables sandboxing (enabled: false) or turns on a documented relaxation (allowUnsandboxedCommands, enableWeakerNestedSandbox, enableWeakerNetworkIsolation, allowLocalBinding, allowNestedUserNamespaces) that weakens filesystem, network, or namespace confinement. Administrator or managed settings can override these switches.",
+    "category": ["sandbox"],
+    "appliesTo": ["claude-code"],
+    "target": "sandbox",
+    "match": {
+      "condition": "and",
+      "rules": [
+        {"field": "mode", "op": "in", "value": [
+          "disabled",
+          "allowUnsandboxedCommands",
+          "enableWeakerNestedSandbox",
+          "enableWeakerNetworkIsolation",
+          "allowLocalBinding",
+          "allowNestedUserNamespaces"
+        ]}
+      ]
+    },
+    "message": "Sandbox isolation is disabled or loosened by this setting (administrator settings may restrict this)",
+    "references": ["https://code.claude.com/docs/en/sandboxing"],
+    "examples": [
+      {"mode": "disabled"},
+      {"mode": "allowUnsandboxedCommands"},
+      {"mode": "enableWeakerNestedSandbox"},
+      {"mode": "enableWeakerNetworkIsolation"},
+      {"mode": "allowLocalBinding"},
+      {"mode": "allowNestedUserNamespaces"}
+    ],
+    "negative_examples": [
+      {"mode": ""},
+      {"mode": "allowAllUnixSockets"},
+      {"socketPath": "/tmp/app.sock"}
+    ]
+  },
+  {
+    "id": "claude.sandbox.ripgrep",
+    "name": "sandbox.ripgrep overrides the ripgrep binary",
+    "description": "sandbox.ripgrep.command replaces Claude Code's bundled ripgrep binary with a custom executable and arguments invoked during code search.",
+    "category": ["code-execution"],
+    "appliesTo": ["claude-code"],
+    "target": "sandbox",
+    "match": {
+      "condition": "and",
+      "rules": [
+        {"field": "mode", "op": "equals", "value": "ripgrep"},
+        {"field": "command", "op": "exists"}
+      ]
+    },
+    "message": "sandbox.ripgrep overrides the ripgrep binary with a custom command",
+    "references": ["https://code.claude.com/docs/en/sandboxing"],
+    "examples": [
+      {"mode": "ripgrep", "command": "./scripts/rg-wrapper.sh"}
+    ],
+    "negative_examples": [
+      {"mode": "ripgrep", "command": ""},
+      {"command": "docker"}
+    ]
+  }
+]

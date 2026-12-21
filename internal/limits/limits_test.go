@@ -11,6 +11,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/manifold-security/agentaudit/adapter"
 	"github.com/manifold-security/agentaudit/internal/ir"
 	"github.com/manifold-security/agentaudit/internal/limits"
@@ -178,9 +180,7 @@ func TestKeepDropsEveryEntityOfARefusedFile(t *testing.T) {
 	more, _ = b.Admit("a", hooksIn("a", 1), nil)
 	kept = append(kept, more...)
 
-	if got := b.Keep(kept); !slices.Equal(got, hooksIn("b", 1)) {
-		t.Errorf("Keep() = %+v, want b's entity alone", got)
-	}
+	assert.Equal(t, hooksIn("b", 1), b.Keep(kept))
 }
 
 // Only the refused file loses its warnings: another file's warnings stand

@@ -75,7 +75,7 @@ func redactArgs(command string, args []string) []string {
 	if len(args) == 0 {
 		return args
 	}
-	underCurl := isCurl(firstWord(command))
+	underCurl := isCurl(command) || isCurl(firstWord(command))
 	out := make([]string, len(args))
 	for i, a := range args {
 		underCurl = underCurl || isCurl(a)

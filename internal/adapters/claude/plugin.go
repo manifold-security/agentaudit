@@ -516,10 +516,17 @@ type hooksWrapperProbe struct {
 	Hooks json.RawMessage `json:"hooks"`
 }
 
+type rawHookGroup struct {
+	Matcher string            `json:"matcher"`
+	Hooks   []json.RawMessage `json:"hooks"`
+}
+
 // hooksFromDoc accepts both a {"hooks": {...}} wrapper and a bare
 // <Event> -> []hookGroup map, because the docs never state the manifest's
-// inline shape; a top-level "hooks" key selects the wrapper.
-func hooksFromDoc(doc pluginDoc) (map[string][]hookGroup, []adapter.Warning) {
+// inline shape; a top-level "hooks" key selects the wrapper. Handlers decode
+// individually so one malformed handler warns without discarding valid
+// siblings, while key-case collisions still refuse the document cleanly.
+func hooksFromDoc(doc pluginDoc, room int) (map[string][]hookGroup, []adapter.Warning) {
 	var probe hooksWrapperProbe
 	if err := jsonconf.Unmarshal(doc.Data, &probe); err != nil {
 		return nil, []adapter.Warning{{File: doc.File, Err: err}}
@@ -530,18 +537,106 @@ func hooksFromDoc(doc pluginDoc) (map[string][]hookGroup, []adapter.Warning) {
 		raw, at = probe.Hooks, hooksWrapperKey
 	}
 
-	var hooks map[string][]hookGroup
-	if err := jsonconf.UnmarshalAt(raw, &hooks, at); err != nil {
+	var rawMap map[string][]json.RawMessage
+	if err := jsonconf.UnmarshalAt(raw, &rawMap, at); err != nil {
 		return nil, []adapter.Warning{{File: doc.File, Err: err}}
 	}
-	return hooks, nil
+
+	events := make([]string, 0, len(rawMap))
+	for event := range rawMap {
+		events = append(events, event)
+	}
+	sort.Strings(events)
+
+	var warnings []adapter.Warning
+	faults := keyFaults{room: room}
+	recordWarn := func(format func() string) {
+		faults.count++
+		if faults.full() {
+			return
+		}
+		msg := format()
+		faults.text += len(msg)
+		warnings = append(warnings, adapter.Warning{File: doc.File, Err: errors.New(msg)})
+	}
+
+	hooks := make(map[string][]hookGroup, len(rawMap))
+	for _, event := range events {
+		eventPrefix := event
+		if at != "" {
+			eventPrefix = at + "." + event
+		}
+		groups := make([]hookGroup, 0, len(rawMap[event]))
+		for gi, rawGroup := range rawMap[event] {
+			groupPath := fmt.Sprintf("%s[%d]", eventPrefix, gi)
+			var rg rawHookGroup
+			if err := jsonconf.UnmarshalAt(rawGroup, &rg, groupPath); err != nil {
+				if jsonconf.IsKeyCase(err) {
+					return nil, []adapter.Warning{{File: doc.File, Err: err}}
+				}
+				recordWarn(func() string { return fmt.Sprintf("%s: %v", groupPath, err) })
+				groups = append(groups, hookGroup{})
+				continue
+			}
+			cmds := make([]hookCmd, 0, len(rg.Hooks))
+			for ci, rawCmd := range rg.Hooks {
+				cmdPath := fmt.Sprintf("%s.hooks[%d]", groupPath, ci)
+				var cmd hookCmd
+				if err := jsonconf.UnmarshalAt(rawCmd, &cmd, cmdPath); err != nil {
+					if jsonconf.IsKeyCase(err) {
+						return nil, []adapter.Warning{{File: doc.File, Err: err}}
+					}
+					recordWarn(func() string { return fmt.Sprintf("%s: %v", cmdPath, err) })
+					cmds = append(cmds, hookCmd{skipped: true})
+					continue
+				}
+				cmds = append(cmds, cmd)
+			}
+			groups = append(groups, hookGroup{Matcher: rg.Matcher, Hooks: cmds})
+		}
+		hooks[event] = groups
+	}
+	if faults.count > len(warnings) {
+		warnings = append(warnings, adapter.Warning{
+			File: doc.File,
+			Err:  limits.Faults(faults.count-len(warnings), errors.New("additional malformed hook entries omitted")),
+		})
+	}
+	return hooks, warnings
 }
 
 // expandHookEntities mutates in place, safe on a freshly allocated slice.
+// Reuses one replacer per document and caches distinct expanded URLs so an
+// HTTP hook with many allowedEnvVars or exec-form args does not reallocate.
 func expandHookEntities(entities []ir.Entity, v dirVars) []ir.Entity {
+	type expandedURL struct {
+		url    string
+		digest string
+	}
+	replacer := dirVarsReplacer(v)
+	expandedURLs := map[string]expandedURL{}
 	for i, e := range entities {
 		h := e.(ir.Hook)
-		h.Command = expandDirVars(h.Command, v)
+		h.Command = replacer.Replace(h.Command)
+		if len(h.Args) > 0 {
+			args := make([]string, len(h.Args))
+			for j, a := range h.Args {
+				args[j] = replacer.Replace(a)
+			}
+			h.Args = args
+		}
+		if h.URL != "" {
+			if cached, ok := expandedURLs[h.URL]; ok {
+				h.URL = cached.url
+				h.URLDigest = cached.digest
+			} else {
+				exp := replacer.Replace(h.URL)
+				entry := expandedURL{url: exp, digest: urlFingerprint(exp)}
+				expandedURLs[h.URL] = entry
+				h.URL = entry.url
+				h.URLDigest = entry.digest
+			}
+		}
 		entities[i] = h
 	}
 	return entities
@@ -551,6 +646,7 @@ func expandHookEntities(entities []ir.Entity, v dirVars) []ir.Entity {
 // pluginMCPEntities: hooks/hooks.json has no project-root counterpart.
 func pluginHookEntities(fsys fs.FS, root, manifestFile string, raw json.RawMessage) ([]ir.Entity, []adapter.Warning) {
 	v := dirVars{PluginRoot: root}
+	budget := limits.Of(fsys)
 
 	var entities []ir.Entity
 	var warnings []adapter.Warning
@@ -560,8 +656,9 @@ func pluginHookEntities(fsys fs.FS, root, manifestFile string, raw json.RawMessa
 	if warning != nil {
 		warnings = append(warnings, *warning)
 	} else if doc != nil {
-		hooks, hw := hooksFromDoc(*doc)
-		found, kept := limits.Of(fsys).Admit(doc.File, expandHookEntities(hookEntities(hooks, doc.File), v), hw)
+		hooks, hw := hooksFromDoc(*doc, budget.Room())
+		hookEnts, hookWarnings := hookEntities(hooks, doc.File)
+		found, kept := budget.Admit(doc.File, expandHookEntities(hookEnts, v), append(hw, hookWarnings...))
 		entities = append(entities, found...)
 		warnings = append(warnings, kept...)
 	}
@@ -569,8 +666,9 @@ func pluginHookEntities(fsys fs.FS, root, manifestFile string, raw json.RawMessa
 	docs, docWarnings := pluginDocs(fsys, root, manifestFile, "hooks", raw)
 	warnings = append(warnings, docWarnings...)
 	for _, doc := range docs {
-		hooks, hw := hooksFromDoc(doc)
-		found, kept := limits.Of(fsys).Admit(doc.File, expandHookEntities(hookEntities(hooks, doc.File), v), hw)
+		hooks, hw := hooksFromDoc(doc, budget.Room())
+		hookEnts, hookWarnings := hookEntities(hooks, doc.File)
+		found, kept := budget.Admit(doc.File, expandHookEntities(hookEnts, v), append(hw, hookWarnings...))
 		entities = append(entities, found...)
 		warnings = append(warnings, kept...)
 	}

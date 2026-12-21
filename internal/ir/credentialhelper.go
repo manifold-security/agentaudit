@@ -5,6 +5,9 @@ const (
 	VariantAPIKeyHelper        = "apiKeyHelper"
 	VariantAWSAuthRefresh      = "awsAuthRefresh"
 	VariantAWSCredentialExport = "awsCredentialExport"
+	VariantOTELHeadersHelper   = "otelHeadersHelper"
+	VariantGCPAuthRefresh      = "gcpAuthRefresh"
+	VariantFileSuggestion      = "fileSuggestion"
 )
 
 // CredentialHelper is a configured credential helper command.

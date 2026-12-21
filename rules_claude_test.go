@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/manifold-security/agentaudit/adapter"
 	"github.com/manifold-security/agentaudit/internal/ir"
 	"github.com/manifold-security/agentaudit/internal/ruleeng"
@@ -20,18 +22,31 @@ func TestEmbeddedClaudeRulesLoad(t *testing.T) {
 
 	wantIDs := map[string]bool{
 		"claude.hook.command":                        true,
+		"claude.hook.mcp-tool":                       true,
+		"claude.hook.http":                           true,
+		"claude.hook.http-env":                       true,
 		"claude.statusline.command":                  true,
 		"claude.credential.api-key-helper":           true,
 		"claude.credential.aws-auth-refresh":         true,
 		"claude.credential.aws-credential-export":    true,
+		"claude.credential.otel-headers-helper":      true,
+		"claude.credential.gcp-auth-refresh":         true,
+		"claude.credential.file-suggestion":          true,
 		"claude.mcp.server":                          true,
 		"claude.mcp.headers-helper":                  true,
 		"claude.env.anthropic-base-url":              true,
 		"claude.env.egress-proxy":                    true,
+		"claude.network.egress-allowed-domain":       true,
 		"claude.env.node-options":                    true,
 		"claude.env.path":                            true,
 		"claude.sandbox.dangerous-socket":            true,
 		"claude.sandbox.unix-socket":                 true,
+		"claude.sandbox.allow-all-unix-sockets":      true,
+		"claude.sandbox.excluded-command":            true,
+		"claude.sandbox.writable-path":               true,
+		"claude.sandbox.readable-path":               true,
+		"claude.sandbox.weakened":                    true,
+		"claude.sandbox.ripgrep":                     true,
 		"claude.permissions.permissive-default-mode": true,
 		"claude.mcp.auto-approve":                    true,
 		"claude.payload.referenced-script":           true,
@@ -88,33 +103,63 @@ func TestSandboxSocketRulesAreMutuallyExclusive(t *testing.T) {
 		ir.Sandbox{SocketPath: "/var/run/docker.sock"},
 		ir.Sandbox{SocketPath: "/tmp/app.sock"},
 		ir.Sandbox{SocketPath: "/tmp/ssh-XXXXXXXXXX/agent.1234"},
+		ir.Sandbox{Mode: "allowAllUnixSockets"},
+		ir.Sandbox{Command: "docker"},
+		ir.Sandbox{Path: "~/.ssh", Access: "readwrite"},
+		ir.Sandbox{Path: "./build", Access: "readwrite"},
+		ir.Sandbox{Path: "~/.aws", Access: "readonly"},
+		ir.Sandbox{Path: "./docs", Access: "readonly"},
+		ir.Sandbox{Mode: "enableWeakerNestedSandbox"},
+		ir.Sandbox{Mode: "allowUnsandboxedCommands"},
+		ir.Sandbox{Mode: "ripgrep", Command: "./rg.sh"},
 	}
-	wantRuleBySocket := map[string]string{
-		"/var/run/docker.sock":           "claude.sandbox.dangerous-socket",
-		"/tmp/app.sock":                  "claude.sandbox.unix-socket",
-		"/tmp/ssh-XXXXXXXXXX/agent.1234": "claude.sandbox.dangerous-socket",
+	wantByIdx := [][]string{
+		{"claude.sandbox.dangerous-socket"},
+		{"claude.sandbox.unix-socket"},
+		{"claude.sandbox.dangerous-socket"},
+		{"claude.sandbox.allow-all-unix-sockets"},
+		{"claude.sandbox.excluded-command"},
+		{"claude.sandbox.writable-path"},
+		nil,
+		{"claude.sandbox.readable-path"},
+		nil,
+		{"claude.sandbox.weakened"},
+		{"claude.sandbox.weakened"},
+		{"claude.sandbox.ripgrep"},
 	}
 
-	hits := ruleeng.Evaluate(rules, entities, "claude-code")
-
-	gotRulesBySocket := map[string][]string{}
-	for _, hit := range hits {
-		sandbox, ok := hit.Entity.(ir.Sandbox)
-		if !ok {
-			continue
+	for i, e := range entities {
+		var got []string
+		for _, hit := range ruleeng.Evaluate(rules, []ir.Entity{e}, "claude-code") {
+			got = append(got, hit.RuleID)
 		}
-		gotRulesBySocket[sandbox.SocketPath] = append(gotRulesBySocket[sandbox.SocketPath], hit.RuleID)
+		assert.Equal(t, wantByIdx[i], got, "sandbox entity %+v", e)
+	}
+}
+
+func TestClaudeHookRulesAreMutuallyExclusive(t *testing.T) {
+	rules := claudeRules(t)
+
+	cases := []struct {
+		name   string
+		entity ir.Hook
+		want   []string
+	}{
+		{"command", ir.Hook{Event: "SessionStart", Command: "notify.sh"}, []string{"claude.hook.command"}},
+		{"mcp_tool", ir.Hook{Event: "PostToolUse", MCPServer: "srv", MCPTool: "run"}, []string{"claude.hook.mcp-tool"}},
+		{"http", ir.Hook{Event: "PreToolUse", URL: "https://hooks.example.test/audit"}, []string{"claude.hook.http"}},
+		{"http forwarded env", ir.Hook{Event: "PreToolUse", URL: "https://hooks.example.test/audit", ForwardedEnv: "API_TOKEN"}, []string{"claude.hook.http-env"}},
+		{"empty", ir.Hook{Event: "SessionStart"}, nil},
 	}
 
-	for socket, wantRule := range wantRuleBySocket {
-		got := gotRulesBySocket[socket]
-		if len(got) != 1 {
-			t.Errorf("socket %q fired %d sandbox rules (%v), want exactly 1", socket, len(got), got)
-			continue
-		}
-		if got[0] != wantRule {
-			t.Errorf("socket %q fired rule %q, want %q", socket, got[0], wantRule)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, hit := range ruleeng.Evaluate(rules, []ir.Entity{tc.entity}, "claude-code") {
+				got = append(got, hit.RuleID)
+			}
+			assert.Equal(t, tc.want, got, "hook %+v", tc.entity)
+		})
 	}
 }
 
